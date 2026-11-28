@@ -1,8 +1,10 @@
 (() => {
   "use strict";
 
-  const COLS = 4;
-  const START_ROWS = 4;
+  const EARLY_COLS = 4;
+  const EARLY_MAX_ROWS = 7; // 4×4 … 4×7
+  const LATE_COLS = 5;
+  const LATE_START_ROWS = 8; // eerste late level = 5×8
   const STORAGE_KEY = "dream-memory-settings-v1";
   const PROGRESS_KEY = "dream-memory-progress-v1";
 
@@ -11,7 +13,8 @@
     "⭐", "🔷", "🔺", "🟢", "🔶", "💜", "🌙", "⚡",
     "🔥", "❄️", "🍀", "🎯", "💎", "🌈", "🎵", "🔑",
     "⚓", "🎪", "🧭", "🪐", "🌊", "☀️", "🎭", "🔔",
-    "🧩", "🛡️", "🚀", "📡", "🎮", "🏆",
+    "🧩", "🛡️", "🚀", "📡", "🎮", "🏆", "🎲", "🎁",
+    "🎀", "🌺", "🌵", "🦊", "🦉", "🐝", "🐢", "🦋",
   ];
 
   const defaults = {
@@ -23,7 +26,8 @@
   let settings = loadSettings();
 
   let level = 1;
-  let rows = START_ROWS;
+  let cols = EARLY_COLS;
+  let rows = 4;
   let scoreTotal = 0;
   /** @type {number[]} */
   let levelScores = [];
@@ -172,8 +176,32 @@
     return Math.max(25, base - levelPenalty + pairBonus) * 1000;
   }
 
-  function rowsForLevel(lvl) {
-    return START_ROWS + (lvl - 1);
+  /**
+   * Levels 1–4: 4×4 → 4×5 → 4×6 → 4×7
+   * Vanaf level 5: 5×8 → 5×9 → 5×10 …
+   */
+  function gridForLevel(lvl) {
+    if (lvl <= 4) {
+      return { cols: EARLY_COLS, rows: 3 + lvl };
+    }
+    return { cols: LATE_COLS, rows: LATE_START_ROWS + (lvl - 5) };
+  }
+
+  function formatGrid(g) {
+    return `${g.cols}×${g.rows}`;
+  }
+
+  /** Genoeg unieke paren, ook als grid groter is dan SYMBOLS */
+  function pickSymbols(pairCount) {
+    const base = shuffle([...SYMBOLS]);
+    if (pairCount <= base.length) return base.slice(0, pairCount);
+    const out = [];
+    let i = 0;
+    while (out.length < pairCount) {
+      out.push(`${base[i % base.length]}${Math.floor(i / base.length) || ""}`);
+      i += 1;
+    }
+    return out;
   }
 
   function shuffle(arr) {
@@ -229,7 +257,7 @@
     const odd = totalCells % 2 === 1;
     const playable = odd ? totalCells - 1 : totalCells;
     const pairCount = playable / 2;
-    const pool = shuffle([...SYMBOLS]).slice(0, pairCount);
+    const pool = pickSymbols(pairCount);
     const cards = shuffle(pool.flatMap((s) => [s, s]));
     /** @type {Array<{ type: 'pair'|'filler', symbol?: string }>} */
     const deck = cards.map((symbol) => ({ type: "pair", symbol }));
@@ -251,15 +279,20 @@
   }
 
   function buildBoard() {
-    rows = rowsForLevel(level);
-    const total = COLS * rows;
+    const grid = gridForLevel(level);
+    cols = grid.cols;
+    rows = grid.rows;
+    const total = cols * rows;
     const { deck, pairCount } = buildDeck(total);
     pairsNeeded = pairCount;
     pairsFound = 0;
     firstTile = null;
     lockBoard = false;
 
-    boardEl.style.gridTemplateColumns = `repeat(${COLS}, 1fr)`;
+    boardEl.style.gridTemplateColumns = `repeat(${cols}, 1fr)`;
+    boardEl.style.setProperty("--board-cols", String(cols));
+    boardEl.style.setProperty("--board-rows", String(rows));
+    boardEl.classList.toggle("board-dense", cols >= LATE_COLS || rows >= 7);
     boardEl.innerHTML = "";
     boardEl.classList.remove("level-clear-pulse");
 
@@ -287,14 +320,14 @@
         </div>
       `;
       const front = btn.querySelector(".tile-front");
-      setLogoFace(front, index, COLS, rows);
+      setLogoFace(front, index, cols, rows);
       btn.addEventListener("click", () => onTileClick(btn));
       boardEl.appendChild(btn);
     });
 
     hudLevel.textContent = String(level);
     hudScore.textContent = String(scoreTotal);
-    playHint.textContent = `${COLS}×${rows} · ${pairCount} paren`;
+    playHint.textContent = `${formatGrid(grid)} · ${pairCount} paren`;
   }
 
   function onTileClick(btn) {
@@ -369,7 +402,7 @@
 
     $("clear-title").textContent = `Level ${level} gehaald!`;
     $("clear-detail").textContent =
-      `+${pts} punten (resterende tijd ${formatTime(timeLeftMs)}). Volgend bord: ${COLS}×${rowsForLevel(level + 1)}.`;
+      `+${pts} punten (resterende tijd ${formatTime(timeLeftMs)}). Volgend bord: ${formatGrid(gridForLevel(level + 1))}.`;
     renderScoreList($("score-list"));
     window.setTimeout(() => showScreen("clear"), 450);
   }

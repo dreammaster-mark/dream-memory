@@ -345,11 +345,35 @@ body {
 }
 
 .board {
-  width: min(100%, 480px);
+  --board-cols: 4;
+  --board-rows: 4;
+  /* Fit width én hoogte (portrait): tegels krimpen bij 5×8 */
+  width: min(
+    100%,
+    480px,
+    calc((100dvh - 9.5rem) * var(--board-cols) / var(--board-rows))
+  );
   display: grid;
   gap: var(--tile-gap);
   flex: 0 0 auto;
   margin: 0 auto;
+  max-height: calc(100dvh - 9.5rem);
+}
+
+.board.board-dense {
+  --tile-gap: clamp(3px, 1.2vw, 6px);
+}
+
+.board.board-dense .tile {
+  border-radius: 7px;
+}
+
+.board.board-dense .tile-face {
+  border-radius: 7px;
+}
+
+.board.board-dense .tile-back {
+  font-size: clamp(0.95rem, 4.5vw, 1.55rem);
 }
 
 .play-hint {
