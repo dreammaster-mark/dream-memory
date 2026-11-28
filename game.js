@@ -7,6 +7,8 @@
   const LATE_START_ROWS = 8; // eerste late level = 5×8
   const STORAGE_KEY = "dream-memory-settings-v1";
   const PROGRESS_KEY = "dream-memory-progress-v1";
+  /** Best (laagste) aantal zetten per level — zet = 2 tegels omdraaien */
+  const BEST_ATTEMPTS_KEY = "dream-memory-best-attempts-v1";
 
   /** Pair symbols — original shapes/emoji, no copyrighted characters */
   const SYMBOLS = [
@@ -42,6 +44,10 @@
   let levelStartMs = 0;
   let levelTimeLimitMs = 0;
   let gameActive = false;
+  /** Zetten deze poging (elke keer 2 tegels omgedraaid) */
+  let levelMoves = 0;
+  /** @type {Record<number, number>} level → beste (min) zetten bij clear */
+  let bestAttempts = loadBestAttempts();
 
   const $ = (id) => document.getElementById(id);
 
@@ -57,6 +63,7 @@
   const hudLevel = $("hud-level");
   const hudTime = $("hud-time");
   const hudScore = $("hud-score");
+  const hudMoves = $("hud-moves");
   const playHint = $("play-hint");
   const flipRange = $("setting-flip-delay");
   const timeRange = $("setting-time-limit");
@@ -119,8 +126,50 @@
     localStorage.removeItem(PROGRESS_KEY);
   }
 
+  function loadBestAttempts() {
+    try {
+      const raw = localStorage.getItem(BEST_ATTEMPTS_KEY);
+      if (!raw) return {};
+      const parsed = JSON.parse(raw);
+      /** @type {Record<number, number>} */
+      const out = {};
+      if (parsed && typeof parsed === "object") {
+        for (const [k, v] of Object.entries(parsed)) {
+          const lvl = Math.floor(Number(k));
+          const moves = Math.floor(Number(v));
+          if (lvl >= 1 && moves >= 1) out[lvl] = moves;
+        }
+      }
+      return out;
+    } catch {
+      return {};
+    }
+  }
+
+  function saveBestAttempts() {
+    localStorage.setItem(BEST_ATTEMPTS_KEY, JSON.stringify(bestAttempts));
+  }
+
+  /**
+   * Bij een gehaald level: bewaar alleen het kleinste aantal zetten.
+   * @returns {{ current: number, best: number, isNewBest: boolean }}
+   */
+  function recordBestAttempts(lvl, moves) {
+    const prev = bestAttempts[lvl];
+    const isNewBest = prev == null || moves < prev;
+    if (isNewBest) {
+      bestAttempts[lvl] = moves;
+      saveBestAttempts();
+    }
+    return { current: moves, best: bestAttempts[lvl], isNewBest };
+  }
+
   function clamp(n, min, max) {
     return Math.min(max, Math.max(min, n));
+  }
+
+  function updateMovesHud() {
+    if (hudMoves) hudMoves.textContent = String(levelMoves);
   }
 
   function syncStartButtons() {
@@ -257,19 +306,38 @@
     }, 200);
   }
 
-  function renderScoreList(ul) {
+  function renderScoreList(ul, opts = {}) {
+    const { currentLevelMoves = null, failedLevel = null } = opts;
     ul.innerHTML = "";
-    if (levelScores.length === 0) {
+    if (levelScores.length === 0 && failedLevel == null) {
       const li = document.createElement("li");
       li.innerHTML = "<span>Nog geen levels</span><span>0</span>";
       ul.appendChild(li);
       return;
     }
     levelScores.forEach((pts, i) => {
+      const lvl = i + 1;
+      const best = bestAttempts[lvl];
+      const bestTxt =
+        best != null ? `<span class="score-meta">beste: ${best} zetten</span>` : "";
       const li = document.createElement("li");
-      li.innerHTML = `<span>Level ${i + 1}</span><span>+${pts}</span>`;
+      li.innerHTML = `<span>Level ${lvl}</span><span>+${pts}${bestTxt}</span>`;
       ul.appendChild(li);
     });
+    if (failedLevel != null) {
+      const best = bestAttempts[failedLevel];
+      const bestTxt =
+        best != null
+          ? `<span class="score-meta">beste ooit: ${best} zetten</span>`
+          : `<span class="score-meta">nog geen clear</span>`;
+      const cur =
+        currentLevelMoves != null
+          ? `<span class="score-meta">deze poging: ${currentLevelMoves} zetten</span>`
+          : "";
+      const li = document.createElement("li");
+      li.innerHTML = `<span>Level ${failedLevel} (bezig)</span><span>${cur}${bestTxt}</span>`;
+      ul.appendChild(li);
+    }
     const total = document.createElement("li");
     total.innerHTML = `<span><strong>Totaal</strong></span><span>${scoreTotal}</span>`;
     ul.appendChild(total);
@@ -308,8 +376,10 @@
     const { deck, pairCount } = buildDeck(total);
     pairsNeeded = pairCount;
     pairsFound = 0;
+    levelMoves = 0;
     firstTile = null;
     lockBoard = false;
+    updateMovesHud();
 
     boardEl.style.gridTemplateColumns = `repeat(${cols}, 1fr)`;
     boardEl.style.setProperty("--board-cols", String(cols));
@@ -349,7 +419,10 @@
 
     hudLevel.textContent = String(level);
     hudScore.textContent = String(scoreTotal);
-    playHint.textContent = `${formatGrid(grid)} · ${pairCount} paren`;
+    const best = bestAttempts[level];
+    playHint.textContent =
+      `${formatGrid(grid)} · ${pairCount} paren · zet = 2 tegels` +
+      (best != null ? ` · beste: ${best}` : "");
   }
 
   function onTileClick(btn) {
@@ -367,6 +440,8 @@
     const a = firstTile;
     const b = btn;
     lockBoard = true;
+    levelMoves += 1;
+    updateMovesHud();
 
     if (a.dataset.symbol === b.dataset.symbol) {
       a.classList.add("is-matched");
@@ -416,6 +491,7 @@
     levelScores.push(pts);
     scoreTotal += pts;
     hudScore.textContent = String(scoreTotal);
+    const attempt = recordBestAttempts(level, levelMoves);
     // Voortgang bewaren op het volgende level (hervatten na menu)
     localStorage.setItem(
       PROGRESS_KEY,
@@ -431,8 +507,11 @@
     const timeBit = settings.timeLimitEnabled
       ? `resterende tijd ${formatTime(timeLeftMs)}`
       : "zonder tijdslimiet";
+    const movesBit = attempt.isNewBest
+      ? `${attempt.current} zetten — nieuw record!`
+      : `${attempt.current} zetten (beste: ${attempt.best})`;
     $("clear-detail").textContent =
-      `+${pts} punten (${timeBit}). Volgend bord: ${formatGrid(gridForLevel(level + 1))}.`;
+      `+${pts} punten (${timeBit}). ${movesBit}. Volgend bord: ${formatGrid(gridForLevel(level + 1))}.`;
     renderScoreList($("score-list"));
     window.setTimeout(() => showScreen("clear"), 450);
   }
@@ -443,9 +522,14 @@
     stopTimer();
     lockBoard = true;
     saveProgress();
+    const best = bestAttempts[level];
+    const bestBit = best != null ? ` Beste ooit: ${best} zetten.` : "";
     $("over-detail").textContent =
-      `Level ${level} niet op tijd. Je mag dit level opnieuw proberen (score tot hier: ${scoreTotal}).`;
-    renderScoreList($("over-score-list"));
+      `Level ${level} niet op tijd na ${levelMoves} zetten.${bestBit} Opnieuw proberen behoudt je beste aantal zetten.`;
+    renderScoreList($("over-score-list"), {
+      failedLevel: level,
+      currentLevelMoves: levelMoves,
+    });
     showScreen("over");
   }
 

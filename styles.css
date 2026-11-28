@@ -294,7 +294,9 @@ body {
 .score-list li {
   display: flex;
   justify-content: space-between;
-  padding: 0.4rem 0;
+  align-items: flex-start;
+  gap: 0.75rem;
+  padding: 0.45rem 0;
   border-bottom: 1px solid rgba(126, 196, 239, 0.12);
   font-size: 0.95rem;
 }
@@ -303,6 +305,16 @@ body {
   font-family: var(--font-display);
   font-weight: 700;
   color: var(--blue-glow);
+  text-align: right;
+}
+
+.score-list .score-meta {
+  display: block;
+  margin-top: 0.15rem;
+  font-family: var(--font-body);
+  font-weight: 400;
+  font-size: 0.78rem;
+  color: var(--muted);
 }
 
 .overlay-screen {
