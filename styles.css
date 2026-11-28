@@ -403,9 +403,7 @@ body {
   border-radius: 7px;
 }
 
-.board.board-dense .tile-back {
-  font-size: clamp(0.95rem, 4.5vw, 1.55rem);
-}
+/* Symbol size follows tile via cqmin — no fixed rem cap on dense boards */
 
 .play-hint {
   min-height: 1.25rem;
@@ -427,6 +425,8 @@ body {
   touch-action: manipulation;
   min-height: 0;
   border-radius: 10px;
+  container-type: size;
+  container-name: mem-tile;
 }
 
 .tile:focus-visible {
@@ -474,8 +474,10 @@ body {
   box-shadow:
     inset 0 0 0 1.5px rgba(229, 57, 53, 0.35),
     0 4px 12px rgba(0, 0, 0, 0.35);
-  font-size: clamp(1.4rem, 7vw, 2.2rem);
+  /* Zo groot mogelijk t.o.v. tegel; schaalt mee bij dense 5×N */
+  font-size: 90cqmin;
   line-height: 1;
+  padding: 2px;
   user-select: none;
 }
 
@@ -495,7 +497,9 @@ body {
   background: #f5f7fa;
   display: grid;
   place-items: center;
-  font-size: clamp(1.5rem, 8vw, 2.4rem);
+  font-size: 90cqmin;
+  line-height: 1;
+  padding: 2px;
   box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.06);
   transform: none;
   backface-visibility: visible;
