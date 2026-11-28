@@ -425,6 +425,20 @@ body {
   text-align: center;
 }
 
+.play-actions {
+  width: min(100%, 480px);
+  display: flex;
+  justify-content: center;
+  margin-top: 0.15rem;
+}
+
+.btn-compact {
+  min-height: 44px;
+  min-width: 0;
+  padding: 0.55rem 1rem;
+  font-size: 0.92rem;
+}
+
 /* ——— Tiles ——— */
 .tile {
   position: relative;

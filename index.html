@@ -97,6 +97,11 @@
     </header>
     <div id="board" class="board" role="grid" aria-label="Memorybord"></div>
     <p id="play-hint" class="play-hint" aria-live="polite"></p>
+    <div class="play-actions">
+      <button type="button" id="btn-play-replay" class="btn btn-ghost btn-compact">
+        Zelfde level opnieuw
+      </button>
+    </div>
   </section>
 
   <!-- LEVEL CLEAR -->
@@ -108,6 +113,7 @@
       <ul id="score-list" class="score-list" aria-label="Levelscores"></ul>
       <div class="cta-row">
         <button type="button" id="btn-next-level" class="btn btn-primary">Volgend level</button>
+        <button type="button" id="btn-clear-replay" class="btn btn-ghost">Zelfde level opnieuw</button>
         <button type="button" id="btn-clear-home" class="btn btn-ghost">Menu</button>
       </div>
     </div>
@@ -121,7 +127,7 @@
       <p id="over-detail" class="panel-text"></p>
       <ul id="over-score-list" class="score-list" aria-label="Levelscores"></ul>
       <div class="cta-row">
-        <button type="button" id="btn-retry" class="btn btn-primary">Opnieuw dit level</button>
+        <button type="button" id="btn-retry" class="btn btn-primary">Zelfde level opnieuw</button>
         <button type="button" id="btn-over-home" class="btn btn-ghost">Menu</button>
       </div>
     </div>

@@ -46,6 +46,8 @@
   let gameActive = false;
   /** Zetten deze poging (elke keer 2 tegels omgedraaid) */
   let levelMoves = 0;
+  /** True nadat huidig level net gehaald is (score al bijgeschreven) */
+  let pendingClearUndo = false;
   /** @type {Record<number, number>} level → beste (min) zetten bij clear */
   let bestAttempts = loadBestAttempts();
 
@@ -492,6 +494,7 @@
     scoreTotal += pts;
     hudScore.textContent = String(scoreTotal);
     const attempt = recordBestAttempts(level, levelMoves);
+    pendingClearUndo = true;
     // Voortgang bewaren op het volgende level (hervatten na menu)
     localStorage.setItem(
       PROGRESS_KEY,
@@ -552,13 +555,33 @@
     scoreTotal = progress.scoreTotal;
   }
 
+  /**
+   * Zelfde level opnieuw: reset bord/zetten/timer.
+   * Beste zetten blijven. Optioneel: clear-score van dit level terugdraaien.
+   */
+  function replaySameLevel(opts = {}) {
+    const { undoClear = false } = opts;
+    stopTimer();
+    gameActive = false;
+    if (undoClear && pendingClearUndo && levelScores.length > 0) {
+      const pts = levelScores.pop() || 0;
+      scoreTotal = Math.max(0, scoreTotal - pts);
+      hudScore.textContent = String(scoreTotal);
+      pendingClearUndo = false;
+    }
+    // Voortgang blijft op dit level (niet level+1)
+    saveProgress();
+    startLevel();
+  }
+
   /** Opnieuw het huidige (niet-voltooide) level — niet terug naar 1 */
   function retryCurrentLevel() {
-    startLevel();
+    replaySameLevel({ undoClear: false });
   }
 
   function startNewGame() {
     clearProgress();
+    pendingClearUndo = false;
     level = 1;
     scoreTotal = 0;
     levelScores = [];
@@ -576,6 +599,7 @@
   }
 
   function nextLevel() {
+    pendingClearUndo = false;
     level += 1;
     saveProgress();
     startLevel();
@@ -614,9 +638,17 @@
     outTime.textContent = `${timeRange.value} s`;
   });
   $("btn-next-level").addEventListener("click", nextLevel);
+  $("btn-clear-replay").addEventListener("click", () => {
+    replaySameLevel({ undoClear: true });
+  });
+  $("btn-play-replay").addEventListener("click", () => {
+    if (!gameActive && !pendingClearUndo) return;
+    replaySameLevel({ undoClear: false });
+  });
   $("btn-clear-home").addEventListener("click", () => {
     stopTimer();
     gameActive = false;
+    pendingClearUndo = false;
     // level is al voltooid; progress wijst al naar level+1 via onLevelClear save
     syncStartButtons();
     showScreen("start");
