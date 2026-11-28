@@ -4,6 +4,7 @@
   const COLS = 4;
   const START_ROWS = 4;
   const STORAGE_KEY = "dream-memory-settings-v1";
+  const PROGRESS_KEY = "dream-memory-progress-v1";
 
   /** Pair symbols — original shapes/emoji, no copyrighted characters */
   const SYMBOLS = [
@@ -75,8 +76,59 @@
     localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
   }
 
+  function loadProgress() {
+    try {
+      const raw = localStorage.getItem(PROGRESS_KEY);
+      if (!raw) return null;
+      const p = JSON.parse(raw);
+      const lvl = Math.max(1, Math.floor(Number(p.level) || 1));
+      const scores = Array.isArray(p.levelScores)
+        ? p.levelScores.map((n) => Math.max(0, Math.round(Number(n) || 0)))
+        : [];
+      const total = Math.max(0, Math.round(Number(p.scoreTotal) || scores.reduce((a, b) => a + b, 0)));
+      return { level: lvl, levelScores: scores, scoreTotal: total };
+    } catch {
+      return null;
+    }
+  }
+
+  function saveProgress() {
+    localStorage.setItem(
+      PROGRESS_KEY,
+      JSON.stringify({
+        level,
+        levelScores,
+        scoreTotal,
+        updatedAt: Date.now(),
+      })
+    );
+  }
+
+  function clearProgress() {
+    localStorage.removeItem(PROGRESS_KEY);
+  }
+
   function clamp(n, min, max) {
     return Math.min(max, Math.max(min, n));
+  }
+
+  function syncStartButtons() {
+    const progress = loadProgress();
+    const startBtn = $("btn-start");
+    const freshBtn = $("btn-new-game");
+    if (progress && progress.level >= 1) {
+      startBtn.textContent = `Verder spelen (level ${progress.level})`;
+      if (freshBtn) {
+        freshBtn.hidden = false;
+        freshBtn.removeAttribute("hidden");
+      }
+    } else {
+      startBtn.textContent = "Start";
+      if (freshBtn) {
+        freshBtn.hidden = true;
+        freshBtn.setAttribute("hidden", "");
+      }
+    }
   }
 
   function showScreen(name) {
@@ -304,6 +356,16 @@
     levelScores.push(pts);
     scoreTotal += pts;
     hudScore.textContent = String(scoreTotal);
+    // Voortgang bewaren op het volgende level (hervatten na menu)
+    localStorage.setItem(
+      PROGRESS_KEY,
+      JSON.stringify({
+        level: level + 1,
+        levelScores,
+        scoreTotal,
+        updatedAt: Date.now(),
+      })
+    );
 
     $("clear-title").textContent = `Level ${level} gehaald!`;
     $("clear-detail").textContent =
@@ -317,8 +379,9 @@
     gameActive = false;
     stopTimer();
     lockBoard = true;
+    saveProgress();
     $("over-detail").textContent =
-      `Level ${level} niet op tijd. Totaalscore: ${scoreTotal}.`;
+      `Level ${level} niet op tijd. Je mag dit level opnieuw proberen (score tot hier: ${scoreTotal}).`;
     renderScoreList($("over-score-list"));
     showScreen("over");
   }
@@ -331,33 +394,65 @@
     hudTime.textContent = formatTime(timeLeftMs);
     hudTime.classList.remove("urgent");
     gameActive = true;
+    saveProgress();
     showScreen("play");
     startTimer();
   }
 
+  function applyProgress(progress) {
+    level = progress.level;
+    levelScores = progress.levelScores.slice();
+    scoreTotal = progress.scoreTotal;
+  }
+
+  /** Opnieuw het huidige (niet-voltooide) level — niet terug naar 1 */
+  function retryCurrentLevel() {
+    startLevel();
+  }
+
   function startNewGame() {
+    clearProgress();
     level = 1;
     scoreTotal = 0;
     levelScores = [];
     startLevel();
   }
 
+  function continueOrStart() {
+    const progress = loadProgress();
+    if (progress) {
+      applyProgress(progress);
+      startLevel();
+      return;
+    }
+    startNewGame();
+  }
+
   function nextLevel() {
     level += 1;
+    saveProgress();
     startLevel();
   }
 
   // ——— Events ———
-  $("btn-start").addEventListener("click", startNewGame);
+  $("btn-start").addEventListener("click", continueOrStart);
+  const btnNewGame = $("btn-new-game");
+  if (btnNewGame) {
+    btnNewGame.addEventListener("click", startNewGame);
+  }
   $("btn-settings").addEventListener("click", () => {
     syncSettingsUI();
     showScreen("settings");
   });
-  $("btn-settings-back").addEventListener("click", () => showScreen("start"));
+  $("btn-settings-back").addEventListener("click", () => {
+    syncStartButtons();
+    showScreen("start");
+  });
   $("btn-settings-save").addEventListener("click", () => {
     settings.flipDelayMs = Number(flipRange.value);
     settings.startTimeLimitSec = Number(timeRange.value);
     saveSettings();
+    syncStartButtons();
     showScreen("start");
   });
   flipRange.addEventListener("input", () => {
@@ -370,15 +465,20 @@
   $("btn-clear-home").addEventListener("click", () => {
     stopTimer();
     gameActive = false;
+    // level is al voltooid; progress wijst al naar level+1 via onLevelClear save
+    syncStartButtons();
     showScreen("start");
   });
-  $("btn-retry").addEventListener("click", startNewGame);
+  $("btn-retry").addEventListener("click", retryCurrentLevel);
   $("btn-over-home").addEventListener("click", () => {
     stopTimer();
     gameActive = false;
+    saveProgress();
+    syncStartButtons();
     showScreen("start");
   });
 
   syncSettingsUI();
+  syncStartButtons();
   showScreen("start");
 })();
