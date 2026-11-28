@@ -47,14 +47,21 @@
           <output id="out-flip-delay" for="setting-flip-delay">1,0 s</output>
         </div>
       </label>
-      <label class="field">
+      <div class="field">
+        <span>Tijdslimiet</span>
+        <button type="button" id="btn-time-limit-toggle" class="btn btn-toggle" aria-pressed="true">
+          Aan
+        </button>
+        <p class="field-note">Uit = geen countdown en geen game-over door tijd.</p>
+      </div>
+      <label class="field" id="field-time-limit">
         <span>Start-tijdslimiet (level 1)</span>
         <div class="range-row">
           <input type="range" id="setting-time-limit" min="30" max="120" step="5" value="60" />
           <output id="out-time-limit" for="setting-time-limit">60 s</output>
         </div>
       </label>
-      <p class="hint">Latere levels krijgen iets minder tijd én meer tegels (4 kolommen, +1 rij).</p>
+      <p class="hint">Met tijdslimiet aan: latere levels iets minder tijd én meer tegels.</p>
       <div class="cta-row">
         <button type="button" id="btn-settings-save" class="btn btn-primary">Opslaan</button>
         <button type="button" id="btn-settings-back" class="btn btn-ghost">Terug</button>

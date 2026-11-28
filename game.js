@@ -20,6 +20,7 @@
   const defaults = {
     flipDelayMs: 1000,
     startTimeLimitSec: 60,
+    timeLimitEnabled: true,
   };
 
   /** @type {{ flipDelayMs: number, startTimeLimitSec: number }} */
@@ -61,6 +62,8 @@
   const timeRange = $("setting-time-limit");
   const outFlip = $("out-flip-delay");
   const outTime = $("out-time-limit");
+  const timeToggleBtn = $("btn-time-limit-toggle");
+  const timeLimitField = $("field-time-limit");
 
   function loadSettings() {
     try {
@@ -70,6 +73,10 @@
       return {
         flipDelayMs: clamp(Number(parsed.flipDelayMs) || defaults.flipDelayMs, 400, 2000),
         startTimeLimitSec: clamp(Number(parsed.startTimeLimitSec) || defaults.startTimeLimitSec, 30, 120),
+        timeLimitEnabled:
+          typeof parsed.timeLimitEnabled === "boolean"
+            ? parsed.timeLimitEnabled
+            : defaults.timeLimitEnabled,
       };
     } catch {
       return { ...defaults };
@@ -158,11 +165,20 @@
     return `${whole},${frac} s`;
   }
 
+  function syncTimeToggleUI() {
+    const on = settings.timeLimitEnabled;
+    timeToggleBtn.textContent = on ? "Aan" : "Uit";
+    timeToggleBtn.setAttribute("aria-pressed", on ? "true" : "false");
+    timeLimitField.classList.toggle("is-disabled", !on);
+    timeRange.disabled = !on;
+  }
+
   function syncSettingsUI() {
     flipRange.value = String(settings.flipDelayMs);
     timeRange.value = String(settings.startTimeLimitSec);
     outFlip.textContent = formatNlSeconds(settings.flipDelayMs / 1000);
     outTime.textContent = `${settings.startTimeLimitSec} s`;
+    syncTimeToggleUI();
   }
 
   /**
@@ -222,6 +238,12 @@
   function startTimer() {
     stopTimer();
     levelStartMs = performance.now();
+    if (!settings.timeLimitEnabled) {
+      timeLeftMs = levelTimeLimitMs;
+      hudTime.textContent = "∞";
+      hudTime.classList.remove("urgent");
+      return;
+    }
     timerId = setInterval(() => {
       const elapsed = performance.now() - levelStartMs;
       timeLeftMs = levelTimeLimitMs - elapsed;
@@ -373,10 +395,15 @@
   }
 
   function scoreForClear() {
-    const remainingSec = Math.max(0, timeLeftMs / 1000);
-    // Reward leftover time + small speed bonus relative to limit
+    let remainingMs = timeLeftMs;
+    if (!settings.timeLimitEnabled) {
+      // Virtuele resttijd t.o.v. wat de limiet zou zijn geweest (sneller = meer)
+      const elapsed = performance.now() - levelStartMs;
+      remainingMs = Math.max(0, levelTimeLimitMs - elapsed);
+    }
+    const remainingSec = Math.max(0, remainingMs / 1000);
     const base = Math.round(remainingSec * 10);
-    const speedBonus = Math.round((timeLeftMs / levelTimeLimitMs) * 50);
+    const speedBonus = Math.round((remainingMs / levelTimeLimitMs) * 50);
     return Math.max(10, base + speedBonus);
   }
 
@@ -401,14 +428,17 @@
     );
 
     $("clear-title").textContent = `Level ${level} gehaald!`;
+    const timeBit = settings.timeLimitEnabled
+      ? `resterende tijd ${formatTime(timeLeftMs)}`
+      : "zonder tijdslimiet";
     $("clear-detail").textContent =
-      `+${pts} punten (resterende tijd ${formatTime(timeLeftMs)}). Volgend bord: ${formatGrid(gridForLevel(level + 1))}.`;
+      `+${pts} punten (${timeBit}). Volgend bord: ${formatGrid(gridForLevel(level + 1))}.`;
     renderScoreList($("score-list"));
     window.setTimeout(() => showScreen("clear"), 450);
   }
 
   function onTimeout() {
-    if (!gameActive) return;
+    if (!gameActive || !settings.timeLimitEnabled) return;
     gameActive = false;
     stopTimer();
     lockBoard = true;
@@ -424,8 +454,8 @@
     buildBoard();
     levelTimeLimitMs = timeLimitForLevel(level, pairsNeeded);
     timeLeftMs = levelTimeLimitMs;
-    hudTime.textContent = formatTime(timeLeftMs);
     hudTime.classList.remove("urgent");
+    hudTime.textContent = settings.timeLimitEnabled ? formatTime(timeLeftMs) : "∞";
     gameActive = true;
     saveProgress();
     showScreen("play");
@@ -481,9 +511,14 @@
     syncStartButtons();
     showScreen("start");
   });
+  timeToggleBtn.addEventListener("click", () => {
+    settings.timeLimitEnabled = !settings.timeLimitEnabled;
+    syncTimeToggleUI();
+  });
   $("btn-settings-save").addEventListener("click", () => {
     settings.flipDelayMs = Number(flipRange.value);
     settings.startTimeLimitSec = Number(timeRange.value);
+    // timeLimitEnabled already toggled live on the button
     saveSettings();
     syncStartButtons();
     showScreen("start");
