@@ -1,0 +1,384 @@
+(() => {
+  "use strict";
+
+  const COLS = 4;
+  const START_ROWS = 4;
+  const STORAGE_KEY = "dream-memory-settings-v1";
+
+  /** Pair symbols — original shapes/emoji, no copyrighted characters */
+  const SYMBOLS = [
+    "⭐", "🔷", "🔺", "🟢", "🔶", "💜", "🌙", "⚡",
+    "🔥", "❄️", "🍀", "🎯", "💎", "🌈", "🎵", "🔑",
+    "⚓", "🎪", "🧭", "🪐", "🌊", "☀️", "🎭", "🔔",
+    "🧩", "🛡️", "🚀", "📡", "🎮", "🏆",
+  ];
+
+  const defaults = {
+    flipDelayMs: 1000,
+    startTimeLimitSec: 60,
+  };
+
+  /** @type {{ flipDelayMs: number, startTimeLimitSec: number }} */
+  let settings = loadSettings();
+
+  let level = 1;
+  let rows = START_ROWS;
+  let scoreTotal = 0;
+  /** @type {number[]} */
+  let levelScores = [];
+  let timeLeftMs = 0;
+  let timerId = null;
+  let lockBoard = false;
+  /** @type {HTMLButtonElement | null} */
+  let firstTile = null;
+  let pairsFound = 0;
+  let pairsNeeded = 0;
+  let levelStartMs = 0;
+  let levelTimeLimitMs = 0;
+  let gameActive = false;
+
+  const $ = (id) => document.getElementById(id);
+
+  const screens = {
+    start: $("screen-start"),
+    settings: $("screen-settings"),
+    play: $("screen-play"),
+    clear: $("screen-clear"),
+    over: $("screen-over"),
+  };
+
+  const boardEl = $("board");
+  const hudLevel = $("hud-level");
+  const hudTime = $("hud-time");
+  const hudScore = $("hud-score");
+  const playHint = $("play-hint");
+  const flipRange = $("setting-flip-delay");
+  const timeRange = $("setting-time-limit");
+  const outFlip = $("out-flip-delay");
+  const outTime = $("out-time-limit");
+
+  function loadSettings() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return { ...defaults };
+      const parsed = JSON.parse(raw);
+      return {
+        flipDelayMs: clamp(Number(parsed.flipDelayMs) || defaults.flipDelayMs, 400, 2000),
+        startTimeLimitSec: clamp(Number(parsed.startTimeLimitSec) || defaults.startTimeLimitSec, 30, 120),
+      };
+    } catch {
+      return { ...defaults };
+    }
+  }
+
+  function saveSettings() {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
+  }
+
+  function clamp(n, min, max) {
+    return Math.min(max, Math.max(min, n));
+  }
+
+  function showScreen(name) {
+    for (const [key, el] of Object.entries(screens)) {
+      const on = key === name;
+      el.classList.toggle("active", on);
+      if (on) el.removeAttribute("hidden");
+      else el.setAttribute("hidden", "");
+    }
+  }
+
+  function formatTime(ms) {
+    const s = Math.max(0, Math.ceil(ms / 1000));
+    const m = Math.floor(s / 60);
+    const r = s % 60;
+    return `${m}:${String(r).padStart(2, "0")}`;
+  }
+
+  function formatNlSeconds(sec) {
+    const whole = Math.floor(sec);
+    const frac = Math.round((sec - whole) * 10);
+    if (frac === 0) return `${whole} s`;
+    return `${whole},${frac} s`;
+  }
+
+  function syncSettingsUI() {
+    flipRange.value = String(settings.flipDelayMs);
+    timeRange.value = String(settings.startTimeLimitSec);
+    outFlip.textContent = formatNlSeconds(settings.flipDelayMs / 1000);
+    outTime.textContent = `${settings.startTimeLimitSec} s`;
+  }
+
+  /**
+   * Time limit: base from settings, −3s per level after 1, floor 25s.
+   * Extra tiles also need time: +2s per extra pair beyond level 1.
+   */
+  function timeLimitForLevel(lvl, pairCount) {
+    const base = settings.startTimeLimitSec;
+    const levelPenalty = (lvl - 1) * 3;
+    const pairBonus = Math.max(0, pairCount - 8) * 2;
+    return Math.max(25, base - levelPenalty + pairBonus) * 1000;
+  }
+
+  function rowsForLevel(lvl) {
+    return START_ROWS + (lvl - 1);
+  }
+
+  function shuffle(arr) {
+    for (let i = arr.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [arr[i], arr[j]] = [arr[j], arr[i]];
+    }
+    return arr;
+  }
+
+  function stopTimer() {
+    if (timerId != null) {
+      clearInterval(timerId);
+      timerId = null;
+    }
+  }
+
+  function startTimer() {
+    stopTimer();
+    levelStartMs = performance.now();
+    timerId = setInterval(() => {
+      const elapsed = performance.now() - levelStartMs;
+      timeLeftMs = levelTimeLimitMs - elapsed;
+      hudTime.textContent = formatTime(timeLeftMs);
+      hudTime.classList.toggle("urgent", timeLeftMs <= 10000);
+      if (timeLeftMs <= 0) {
+        timeLeftMs = 0;
+        hudTime.textContent = formatTime(0);
+        onTimeout();
+      }
+    }, 200);
+  }
+
+  function renderScoreList(ul) {
+    ul.innerHTML = "";
+    if (levelScores.length === 0) {
+      const li = document.createElement("li");
+      li.innerHTML = "<span>Nog geen levels</span><span>0</span>";
+      ul.appendChild(li);
+      return;
+    }
+    levelScores.forEach((pts, i) => {
+      const li = document.createElement("li");
+      li.innerHTML = `<span>Level ${i + 1}</span><span>+${pts}</span>`;
+      ul.appendChild(li);
+    });
+    const total = document.createElement("li");
+    total.innerHTML = `<span><strong>Totaal</strong></span><span>${scoreTotal}</span>`;
+    ul.appendChild(total);
+  }
+
+  function buildDeck(totalCells) {
+    const odd = totalCells % 2 === 1;
+    const playable = odd ? totalCells - 1 : totalCells;
+    const pairCount = playable / 2;
+    const pool = shuffle([...SYMBOLS]).slice(0, pairCount);
+    const cards = shuffle(pool.flatMap((s) => [s, s]));
+    /** @type {Array<{ type: 'pair'|'filler', symbol?: string }>} */
+    const deck = cards.map((symbol) => ({ type: "pair", symbol }));
+    if (odd) {
+      // Insert filler at a stable visual spot (center-ish)
+      const insertAt = Math.floor(totalCells / 2);
+      deck.splice(insertAt, 0, { type: "filler" });
+    }
+    return { deck, pairCount };
+  }
+
+  function setLogoFace(frontEl, index, cols, rowCount) {
+    const col = index % cols;
+    const row = Math.floor(index / cols);
+    frontEl.style.backgroundSize = `${cols * 100}% ${rowCount * 100}%`;
+    frontEl.style.backgroundPosition = `${(col / (cols - 1)) * 100}% ${(row / (rowCount - 1 || 1)) * 100}%`;
+    // For single-row edge case (shouldn't happen): center
+    if (rowCount === 1) frontEl.style.backgroundPosition = `${(col / (cols - 1)) * 100}% 50%`;
+  }
+
+  function buildBoard() {
+    rows = rowsForLevel(level);
+    const total = COLS * rows;
+    const { deck, pairCount } = buildDeck(total);
+    pairsNeeded = pairCount;
+    pairsFound = 0;
+    firstTile = null;
+    lockBoard = false;
+
+    boardEl.style.gridTemplateColumns = `repeat(${COLS}, 1fr)`;
+    boardEl.innerHTML = "";
+    boardEl.classList.remove("level-clear-pulse");
+
+    deck.forEach((card, index) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "tile";
+      btn.dataset.index = String(index);
+
+      if (card.type === "filler") {
+        btn.classList.add("is-filler");
+        btn.disabled = true;
+        btn.setAttribute("aria-label", "Vulvak smiley");
+        btn.innerHTML = `<div class="tile-inner"><div class="tile-face">😊</div></div>`;
+        boardEl.appendChild(btn);
+        return;
+      }
+
+      btn.dataset.symbol = card.symbol;
+      btn.setAttribute("aria-label", "Gesloten tegel");
+      btn.innerHTML = `
+        <div class="tile-inner">
+          <div class="tile-face tile-front" aria-hidden="true"></div>
+          <div class="tile-face tile-back" aria-hidden="true">${card.symbol}</div>
+        </div>
+      `;
+      const front = btn.querySelector(".tile-front");
+      setLogoFace(front, index, COLS, rows);
+      btn.addEventListener("click", () => onTileClick(btn));
+      boardEl.appendChild(btn);
+    });
+
+    hudLevel.textContent = String(level);
+    hudScore.textContent = String(scoreTotal);
+    playHint.textContent = `${COLS}×${rows} · ${pairCount} paren`;
+  }
+
+  function onTileClick(btn) {
+    if (!gameActive || lockBoard) return;
+    if (btn.classList.contains("is-flipped") || btn.classList.contains("is-matched")) return;
+
+    btn.classList.add("is-flipped");
+    btn.setAttribute("aria-label", `Open: ${btn.dataset.symbol}`);
+
+    if (!firstTile) {
+      firstTile = btn;
+      return;
+    }
+
+    const a = firstTile;
+    const b = btn;
+    lockBoard = true;
+
+    if (a.dataset.symbol === b.dataset.symbol) {
+      a.classList.add("is-matched");
+      b.classList.add("is-matched");
+      a.disabled = true;
+      b.disabled = true;
+      a.setAttribute("aria-label", `Match: ${a.dataset.symbol}`);
+      b.setAttribute("aria-label", `Match: ${b.dataset.symbol}`);
+      pairsFound += 1;
+      firstTile = null;
+      lockBoard = false;
+      if (pairsFound >= pairsNeeded) {
+        onLevelClear();
+      }
+      return;
+    }
+
+    window.setTimeout(() => {
+      a.classList.remove("is-flipped");
+      b.classList.remove("is-flipped");
+      a.setAttribute("aria-label", "Gesloten tegel");
+      b.setAttribute("aria-label", "Gesloten tegel");
+      firstTile = null;
+      lockBoard = false;
+    }, settings.flipDelayMs);
+  }
+
+  function scoreForClear() {
+    const remainingSec = Math.max(0, timeLeftMs / 1000);
+    // Reward leftover time + small speed bonus relative to limit
+    const base = Math.round(remainingSec * 10);
+    const speedBonus = Math.round((timeLeftMs / levelTimeLimitMs) * 50);
+    return Math.max(10, base + speedBonus);
+  }
+
+  function onLevelClear() {
+    if (!gameActive) return;
+    gameActive = false;
+    stopTimer();
+    boardEl.classList.add("level-clear-pulse");
+    const pts = scoreForClear();
+    levelScores.push(pts);
+    scoreTotal += pts;
+    hudScore.textContent = String(scoreTotal);
+
+    $("clear-title").textContent = `Level ${level} gehaald!`;
+    $("clear-detail").textContent =
+      `+${pts} punten (resterende tijd ${formatTime(timeLeftMs)}). Volgend bord: ${COLS}×${rowsForLevel(level + 1)}.`;
+    renderScoreList($("score-list"));
+    window.setTimeout(() => showScreen("clear"), 450);
+  }
+
+  function onTimeout() {
+    if (!gameActive) return;
+    gameActive = false;
+    stopTimer();
+    lockBoard = true;
+    $("over-detail").textContent =
+      `Level ${level} niet op tijd. Totaalscore: ${scoreTotal}.`;
+    renderScoreList($("over-score-list"));
+    showScreen("over");
+  }
+
+  function startLevel() {
+    stopTimer();
+    buildBoard();
+    levelTimeLimitMs = timeLimitForLevel(level, pairsNeeded);
+    timeLeftMs = levelTimeLimitMs;
+    hudTime.textContent = formatTime(timeLeftMs);
+    hudTime.classList.remove("urgent");
+    gameActive = true;
+    showScreen("play");
+    startTimer();
+  }
+
+  function startNewGame() {
+    level = 1;
+    scoreTotal = 0;
+    levelScores = [];
+    startLevel();
+  }
+
+  function nextLevel() {
+    level += 1;
+    startLevel();
+  }
+
+  // ——— Events ———
+  $("btn-start").addEventListener("click", startNewGame);
+  $("btn-settings").addEventListener("click", () => {
+    syncSettingsUI();
+    showScreen("settings");
+  });
+  $("btn-settings-back").addEventListener("click", () => showScreen("start"));
+  $("btn-settings-save").addEventListener("click", () => {
+    settings.flipDelayMs = Number(flipRange.value);
+    settings.startTimeLimitSec = Number(timeRange.value);
+    saveSettings();
+    showScreen("start");
+  });
+  flipRange.addEventListener("input", () => {
+    outFlip.textContent = formatNlSeconds(Number(flipRange.value) / 1000);
+  });
+  timeRange.addEventListener("input", () => {
+    outTime.textContent = `${timeRange.value} s`;
+  });
+  $("btn-next-level").addEventListener("click", nextLevel);
+  $("btn-clear-home").addEventListener("click", () => {
+    stopTimer();
+    gameActive = false;
+    showScreen("start");
+  });
+  $("btn-retry").addEventListener("click", startNewGame);
+  $("btn-over-home").addEventListener("click", () => {
+    stopTimer();
+    gameActive = false;
+    showScreen("start");
+  });
+
+  syncSettingsUI();
+  showScreen("start");
+})();
