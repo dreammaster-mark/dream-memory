@@ -454,7 +454,7 @@ body {
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
   border-radius: 10px;
-  overflow: hidden;
+  overflow: hidden; /* logo-front mag clippen; back zet overflow visible */
 }
 
 .tile-front {
@@ -474,10 +474,11 @@ body {
   box-shadow:
     inset 0 0 0 1.5px rgba(229, 57, 53, 0.35),
     0 4px 12px rgba(0, 0, 0, 0.35);
-  /* Zo groot mogelijk t.o.v. tegel; schaalt mee bij dense 5×N */
-  font-size: 90cqmin;
+  /* Ruim in de tegel zodat emoji niet clip’t (glyph heeft eigen marge) */
+  font-size: 78cqmin;
   line-height: 1;
-  padding: 2px;
+  padding: 4px;
+  overflow: visible;
   user-select: none;
 }
 
@@ -497,9 +498,10 @@ body {
   background: #f5f7fa;
   display: grid;
   place-items: center;
-  font-size: 90cqmin;
+  font-size: 78cqmin;
   line-height: 1;
-  padding: 2px;
+  padding: 4px;
+  overflow: visible;
   box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.06);
   transform: none;
   backface-visibility: visible;
