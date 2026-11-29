@@ -305,6 +305,37 @@ body {
   line-height: 1.4;
 }
 
+.stop-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.25rem;
+  background: rgba(4, 17, 31, 0.78);
+  backdrop-filter: blur(6px);
+}
+
+.stop-overlay[hidden] {
+  display: none !important;
+}
+
+.stop-panel {
+  width: min(100%, 380px);
+  padding: 1.35rem 1.2rem;
+  border-radius: var(--radius);
+  background: var(--panel);
+  border: 1px solid rgba(126, 196, 239, 0.25);
+  text-align: center;
+}
+
+.stop-panel h2 {
+  font-family: var(--font-display);
+  margin: 0 0 0.5rem;
+  font-size: 1.35rem;
+}
+
 .field.is-disabled {
   opacity: 0.45;
   pointer-events: none;

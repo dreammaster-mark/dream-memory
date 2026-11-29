@@ -4,7 +4,7 @@
   const DISMISS_KEY = "dream-memory-install-dismiss-v1";
   const LOCAL_VERSION_KEY = "dream-memory-running-version";
   /** Versie van déze geladen build — bump bij elke feature-release */
-  const EMBEDDED_VERSION = "2026.0004";
+  const EMBEDDED_VERSION = "2026.0005";
   const UP_TO_DATE_MSG = "Spel up to date";
 
   const banner = document.getElementById("install-banner");
@@ -21,6 +21,12 @@
   const startInstallCard = document.getElementById("start-install-card");
   const startInstallHint = document.getElementById("start-install-hint");
   const btnStartInstall = document.getElementById("btn-start-install");
+  const btnStopStart = document.getElementById("btn-stop-start");
+  const btnStopSettings = document.getElementById("btn-stop-settings");
+  const stopOverlay = document.getElementById("stop-overlay");
+  const stopMessage = document.getElementById("stop-message");
+  const btnStopClose = document.getElementById("btn-stop-close");
+  const btnStopDismiss = document.getElementById("btn-stop-dismiss");
 
   /** @type {BeforeInstallPromptEvent | null} */
   let deferredPrompt = null;
@@ -376,6 +382,71 @@
         }
       });
     });
+  }
+
+  function showStopOverlay(message) {
+    if (!stopOverlay) return;
+    if (stopMessage && message) stopMessage.textContent = message;
+    stopOverlay.hidden = false;
+    stopOverlay.removeAttribute("hidden");
+  }
+
+  function hideStopOverlay() {
+    if (!stopOverlay) return;
+    stopOverlay.hidden = true;
+    stopOverlay.setAttribute("hidden", "");
+  }
+
+  function tryCloseApp() {
+    const standalone = isStandalone();
+    // Probeer te sluiten (werkt vooral als de PWA/window door script geopend is)
+    try {
+      window.close();
+    } catch {
+      /* ignore */
+    }
+    // Sommige browsers negeren close stil — check na een tick
+    window.setTimeout(() => {
+      if (!window.closed) {
+        if (standalone) {
+          showStopOverlay(
+            "Sluit de Memory-app via de systeemnavigatie (recente apps / venster sluiten), of tik hieronder op “Venster sluiten”."
+          );
+        } else {
+          showStopOverlay(
+            "Deze browser laat het tabblad niet automatisch sluiten. Sluit de tab zelf, of tik op “Venster sluiten”."
+          );
+        }
+      }
+    }, 150);
+  }
+
+  function bindStop(btn) {
+    if (!btn) return;
+    btn.addEventListener("click", () => tryCloseApp());
+  }
+
+  bindStop(btnStopStart);
+  bindStop(btnStopSettings);
+
+  if (btnStopClose) {
+    btnStopClose.addEventListener("click", () => {
+      try {
+        window.close();
+      } catch {
+        /* ignore */
+      }
+      window.setTimeout(() => {
+        if (!window.closed && stopMessage) {
+          stopMessage.textContent =
+            "Sluiten lukte niet automatisch. Gebruik de knop of het menu van je browser/app om dit venster of deze tab te sluiten.";
+        }
+      }, 150);
+    });
+  }
+
+  if (btnStopDismiss) {
+    btnStopDismiss.addEventListener("click", () => hideStopOverlay());
   }
 
   if ("serviceWorker" in navigator) {

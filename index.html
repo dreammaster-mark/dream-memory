@@ -64,6 +64,7 @@
         <button type="button" id="btn-start" class="btn btn-primary">Start</button>
         <button type="button" id="btn-new-game" class="btn btn-ghost" hidden>Nieuw spel (level 1)</button>
         <button type="button" id="btn-settings" class="btn btn-ghost">Instellingen</button>
+        <button type="button" id="btn-stop-start" class="btn btn-ghost">Stoppen</button>
       </div>
     </div>
   </section>
@@ -96,7 +97,7 @@
       <p class="hint">Met tijdslimiet aan: latere levels iets minder tijd én meer tegels.</p>
       <div class="field">
         <span>App-versie</span>
-        <p id="app-version-label" class="version-label">Versie 2026.0004</p>
+        <p id="app-version-label" class="version-label">Versie 2026.0005</p>
         <button type="button" id="btn-check-update" class="btn btn-ghost btn-compact">
           Controleren op update
         </button>
@@ -105,9 +106,23 @@
       <div class="cta-row">
         <button type="button" id="btn-settings-save" class="btn btn-primary">Opslaan</button>
         <button type="button" id="btn-settings-back" class="btn btn-ghost">Terug</button>
+        <button type="button" id="btn-stop-settings" class="btn btn-ghost">Stoppen</button>
       </div>
     </div>
   </section>
+
+  <div id="stop-overlay" class="stop-overlay" hidden>
+    <div class="stop-panel">
+      <h2>Spel stoppen</h2>
+      <p id="stop-message" class="panel-text">
+        Sluit dit venster of deze tab om Memory volledig te verlaten.
+      </p>
+      <div class="cta-row">
+        <button type="button" id="btn-stop-close" class="btn btn-primary">Venster sluiten</button>
+        <button type="button" id="btn-stop-dismiss" class="btn btn-ghost">Terug</button>
+      </div>
+    </div>
+  </div>
 
   <!-- PLAY -->
   <section id="screen-play" class="screen screen-play" aria-label="Speelscherm" hidden>
