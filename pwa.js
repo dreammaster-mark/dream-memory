@@ -4,7 +4,7 @@
   const DISMISS_KEY = "dream-memory-install-dismiss-v1";
   const LOCAL_VERSION_KEY = "dream-memory-running-version";
   /** Versie van déze geladen build — bump bij elke feature-release */
-  const EMBEDDED_VERSION = "2026.0003";
+  const EMBEDDED_VERSION = "2026.0004";
   const UP_TO_DATE_MSG = "Spel up to date";
 
   const banner = document.getElementById("install-banner");
@@ -18,6 +18,9 @@
   const startUpdateDetail = document.getElementById("start-update-detail");
   const btnStartUpdate = document.getElementById("btn-start-update");
   const startUptodate = document.getElementById("start-uptodate");
+  const startInstallCard = document.getElementById("start-install-card");
+  const startInstallHint = document.getElementById("start-install-hint");
+  const btnStartInstall = document.getElementById("btn-start-install");
 
   /** @type {BeforeInstallPromptEvent | null} */
   let deferredPrompt = null;
@@ -231,52 +234,48 @@
     }
   }
 
-  function setIosHint() {
-    if (!hint) return;
+  function isIOSDevice() {
     const ua = navigator.userAgent || "";
-    const isIOS =
+    return (
       /iPad|iPhone|iPod/.test(ua) ||
-      (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-    if (isIOS && !isStandalone()) {
-      hint.hidden = false;
-      hint.removeAttribute("hidden");
-      hint.textContent =
-        "Op iPhone/iPad: tik Delen → “Zet op beginscherm” om Memory te installeren.";
-      showBanner();
-      if (btnInstall) btnInstall.hidden = true;
+      (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)
+    );
+  }
+
+  function fallbackInstallText() {
+    if (isIOSDevice()) {
+      return "Op iPhone/iPad (Safari): tik Delen → “Zet op beginscherm” → Voeg toe.";
+    }
+    return "Geen automatische install-prompt. Gebruik het browsermenu: “App installeren” of “Toevoegen aan startscherm”.";
+  }
+
+  function showStartInstall() {
+    if (!startInstallCard || isStandalone()) {
+      hideStartInstall();
+      return;
+    }
+    startInstallCard.hidden = false;
+    startInstallCard.removeAttribute("hidden");
+    if (startInstallHint) {
+      startInstallHint.textContent = deferredPrompt
+        ? "Installeer Memory op je gsm, tablet of pc om offline te spelen."
+        : fallbackInstallText();
+    }
+    if (btnStartInstall) {
+      btnStartInstall.hidden = false;
+      btnStartInstall.removeAttribute("hidden");
+      btnStartInstall.textContent = deferredPrompt ? "Installeren" : "Toevoegen aan startscherm";
     }
   }
 
-  window.addEventListener("beforeinstallprompt", (e) => {
-    e.preventDefault();
-    deferredPrompt = /** @type {BeforeInstallPromptEvent} */ (e);
-    if (btnInstall) {
-      btnInstall.hidden = false;
-      btnInstall.removeAttribute("hidden");
-    }
-    showBanner();
-  });
+  function hideStartInstall() {
+    if (!startInstallCard) return;
+    startInstallCard.hidden = true;
+    startInstallCard.setAttribute("hidden", "");
+  }
 
-  window.addEventListener("appinstalled", () => {
-    deferredPrompt = null;
-    hideBanner();
-    try {
-      localStorage.setItem(DISMISS_KEY, "1");
-    } catch {
-      /* ignore */
-    }
-  });
-
-  if (btnInstall) {
-    btnInstall.addEventListener("click", async () => {
-      if (!deferredPrompt) {
-        if (hint) {
-          hint.hidden = false;
-          hint.textContent =
-            "Gebruik het browsermenu: “App installeren” of “Toevoegen aan startscherm”.";
-        }
-        return;
-      }
+  async function promptInstall() {
+    if (deferredPrompt) {
       deferredPrompt.prompt();
       try {
         await deferredPrompt.userChoice;
@@ -285,6 +284,69 @@
       }
       deferredPrompt = null;
       hideBanner();
+      // Card blijft tot appinstalled / standalone
+      showStartInstall();
+      return;
+    }
+    const msg = fallbackInstallText();
+    if (startInstallHint) startInstallHint.textContent = msg;
+    if (hint) {
+      hint.hidden = false;
+      hint.removeAttribute("hidden");
+      hint.textContent = msg;
+    }
+    showBanner();
+  }
+
+  function setIosHint() {
+    if (!isIOSDevice() || isStandalone()) return;
+    const msg = fallbackInstallText();
+    if (hint) {
+      hint.hidden = false;
+      hint.removeAttribute("hidden");
+      hint.textContent = msg;
+    }
+    if (btnInstall) {
+      btnInstall.hidden = false;
+      btnInstall.removeAttribute("hidden");
+      btnInstall.textContent = "Toevoegen aan startscherm";
+    }
+    showBanner();
+    showStartInstall();
+  }
+
+  window.addEventListener("beforeinstallprompt", (e) => {
+    e.preventDefault();
+    deferredPrompt = /** @type {BeforeInstallPromptEvent} */ (e);
+    if (btnInstall) {
+      btnInstall.hidden = false;
+      btnInstall.removeAttribute("hidden");
+      btnInstall.textContent = "Installeren";
+    }
+    showBanner();
+    showStartInstall();
+  });
+
+  window.addEventListener("appinstalled", () => {
+    deferredPrompt = null;
+    hideBanner();
+    hideStartInstall();
+    try {
+      localStorage.setItem(DISMISS_KEY, "1");
+    } catch {
+      /* ignore */
+    }
+  });
+
+  if (btnInstall) {
+    btnInstall.addEventListener("click", () => {
+      promptInstall().catch(() => {});
+    });
+  }
+
+  if (btnStartInstall) {
+    btnStartInstall.addEventListener("click", () => {
+      promptInstall().catch(() => {});
     });
   }
 
@@ -296,6 +358,7 @@
         /* ignore */
       }
       hideBanner();
+      // Startscherm-install blijft zichtbaar tot echt geïnstalleerd
     });
   }
 
@@ -334,18 +397,29 @@
   initRunningVersion();
 
   if (!isStandalone()) {
+    showStartInstall();
     setIosHint();
-    if (!wasDismissed() && banner) {
-      window.setTimeout(() => {
-        if (!deferredPrompt && hint && !hint.textContent) {
-          hint.hidden = false;
-          hint.textContent =
-            "Tip: voeg Memory toe aan je startscherm via het browsermenu voor offline spelen.";
-        }
-        showBanner();
-      }, 1800);
+    // Bottom-banner: toon altijd instructies; Installeren-knop zichtbaar (prompt of fallback)
+    if (banner) {
+      if (btnInstall) {
+        btnInstall.hidden = false;
+        btnInstall.removeAttribute("hidden");
+        if (!deferredPrompt) btnInstall.textContent = "Toevoegen aan startscherm";
+      }
+      if (!wasDismissed()) {
+        window.setTimeout(() => {
+          if (!deferredPrompt && hint && !hint.textContent) {
+            hint.hidden = false;
+            hint.removeAttribute("hidden");
+            hint.textContent = fallbackInstallText();
+          }
+          showBanner();
+          showStartInstall();
+        }, 600);
+      }
     }
   } else {
     hideBanner();
+    hideStartInstall();
   }
 })();
