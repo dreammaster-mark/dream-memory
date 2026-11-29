@@ -4,8 +4,9 @@
   const DISMISS_KEY = "dream-memory-install-dismiss-v1";
   const LOCAL_VERSION_KEY = "dream-memory-running-version";
   const PENDING_UPDATE_KEY = "dream-memory-pending-update";
+  const UPDATE_RETRY_KEY = "dream-memory-update-retry";
   /** Versie van déze geladen build — bump bij elke feature-release */
-  const EMBEDDED_VERSION = "2026.0008";
+  const EMBEDDED_VERSION = "2026.0009";
   const UP_TO_DATE_MSG = "Spel up to date";
   const JUST_INSTALLED_MSG = "Laatste versie geïnstalleerd";
 
@@ -35,6 +36,9 @@
   let runningVersion = EMBEDDED_VERSION;
   /** @type {string | null} */
   let availableVersion = null;
+  /** Na succesvolle update: blijf “Laatste versie geïnstalleerd” tonen (niet overschrijven door silent probe) */
+  let justUpdated = false;
+  let updateInFlight = false;
 
   function isStandalone() {
     return (
@@ -79,6 +83,7 @@
 
   function showStartUpdate(remote) {
     availableVersion = remote;
+    justUpdated = false;
     if (startUptodate) {
       startUptodate.hidden = true;
       startUptodate.setAttribute("hidden", "");
@@ -116,6 +121,7 @@
   }
 
   function showJustInstalled() {
+    justUpdated = true;
     showVersionOk(JUST_INSTALLED_MSG);
   }
 
@@ -131,8 +137,13 @@
     return 0;
   }
 
+  /** Altijd de nieuwste version.json (cache-bust + no-store) */
   async function fetchRemoteVersion() {
-    const res = await fetch(`./version.json?t=${Date.now()}`, { cache: "no-store" });
+    const bust = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const res = await fetch(`./version.json?_=${bust}`, {
+      cache: "no-store",
+      headers: { "Cache-Control": "no-cache", Pragma: "no-cache" },
+    });
     if (!res.ok) throw new Error("version fetch failed");
     const data = await res.json();
     return String(data.version || "").trim();
@@ -154,6 +165,11 @@
       const pending = localStorage.getItem(PENDING_UPDATE_KEY);
       if (pending && cmpVersion(runningVersion, pending) >= 0) {
         localStorage.removeItem(PENDING_UPDATE_KEY);
+        try {
+          sessionStorage.removeItem(UPDATE_RETRY_KEY);
+        } catch {
+          /* ignore */
+        }
         showJustInstalled();
       }
     } catch {
@@ -166,6 +182,16 @@
     try {
       const keys = await caches.keys();
       await Promise.all(keys.map((k) => caches.delete(k)));
+    } catch {
+      /* ignore */
+    }
+  }
+
+  async function unregisterServiceWorkers() {
+    if (!("serviceWorker" in navigator)) return;
+    try {
+      const regs = await navigator.serviceWorker.getRegistrations();
+      await Promise.all(regs.map((r) => r.unregister()));
     } catch {
       /* ignore */
     }
@@ -220,30 +246,44 @@
     return swUpdated;
   }
 
+  /**
+   * Altijd direct naar de nieuwste server-versie (geen tussenstappen).
+   * Unregister SW + caches legen → hard reload met cache-bust.
+   */
   async function applyUpdateAndReload() {
+    if (updateInFlight) return;
+    updateInFlight = true;
     setStatus("Update wordt geïnstalleerd…");
     if (startUpdateDetail) {
       startUpdateDetail.textContent = "Bezig met updaten… even geduld.";
     }
-    const target = availableVersion || EMBEDDED_VERSION;
+
+    let target = availableVersion || EMBEDDED_VERSION;
+    try {
+      const latest = await fetchRemoteVersion();
+      if (latest) target = latest;
+    } catch {
+      /* behoud availableVersion / embedded */
+    }
+
     try {
       localStorage.setItem(PENDING_UPDATE_KEY, target);
       localStorage.setItem(LOCAL_VERSION_KEY, target);
     } catch {
       /* ignore */
     }
+
     try {
       await refreshServiceWorker();
+      await unregisterServiceWorkers();
       await clearAppCaches();
-      // Opnieuw SW registreren zodat verse shell in cache komt
-      if ("serviceWorker" in navigator) {
-        await navigator.serviceWorker.register("./sw.js", { scope: "./" }).catch(() => {});
-      }
     } catch {
       /* ignore */
     }
+
     const url = new URL(window.location.href);
     url.searchParams.set("v", target);
+    url.searchParams.set("_", String(Date.now()));
     window.location.replace(url.pathname + url.search + url.hash);
   }
 
@@ -253,7 +293,6 @@
       remote = await fetchRemoteVersion();
     } catch {
       if (!silent) setStatus("Kon versie niet ophalen (offline?). Probeer later opnieuw.");
-      // Geen remote: als we net geüpdatet hebben, toon succes
       try {
         const pending = localStorage.getItem(PENDING_UPDATE_KEY);
         if (pending && cmpVersion(runningVersion, pending) >= 0) {
@@ -264,29 +303,60 @@
       } catch {
         /* ignore */
       }
+      if (justUpdated) showJustInstalled();
       return { remote: null, newer: false };
     }
 
-    // Local = EMBEDDED (geladen build); remote = version.json op de server
+    // Local = EMBEDDED (geladen build); remote = verse version.json
     const newer = cmpVersion(runningVersion, remote) < 0;
     if (newer) {
+      // Mislukte/halve update: één keer auto-retry naar laatste remote
+      let pending = null;
+      try {
+        pending = localStorage.getItem(PENDING_UPDATE_KEY);
+      } catch {
+        /* ignore */
+      }
+      if (pending && cmpVersion(pending, remote) <= 0) {
+        let alreadyRetried = false;
+        try {
+          alreadyRetried = sessionStorage.getItem(UPDATE_RETRY_KEY) === remote;
+        } catch {
+          /* ignore */
+        }
+        if (!alreadyRetried) {
+          try {
+            sessionStorage.setItem(UPDATE_RETRY_KEY, remote);
+          } catch {
+            /* ignore */
+          }
+          availableVersion = remote;
+          await applyUpdateAndReload();
+          return { remote, newer: true };
+        }
+      }
       showStartUpdate(remote);
       if (!silent) setStatus(`Nieuwe versie ${remote} beschikbaar.`);
       return { remote, newer: true };
     }
 
-    // Up to date: pending clearen en juiste tekst tonen
-    let justInstalled = false;
+    // Up to date
+    let markJustInstalled = justUpdated;
     try {
       const pending = localStorage.getItem(PENDING_UPDATE_KEY);
       if (pending && cmpVersion(runningVersion, pending) >= 0) {
         localStorage.removeItem(PENDING_UPDATE_KEY);
-        justInstalled = true;
+        markJustInstalled = true;
+      }
+      try {
+        sessionStorage.removeItem(UPDATE_RETRY_KEY);
+      } catch {
+        /* ignore */
       }
     } catch {
       /* ignore */
     }
-    if (justInstalled) showJustInstalled();
+    if (markJustInstalled) showJustInstalled();
     else showUpToDate();
     return { remote, newer: false };
   }
@@ -294,12 +364,12 @@
   async function checkForUpdate() {
     setStatus("Bezig met controleren…");
     const { remote, newer } = await probeForUpdate({ silent: false });
+    if (updateInFlight) return;
     const swUpdated = await refreshServiceWorker();
     if (newer || swUpdated) {
       const tip = remote ? `Nieuwe versie ${remote} beschikbaar.` : "Er is een update klaar.";
       setStatus(`${tip} Tik “Nu updaten” op het startscherm, of wacht…`);
-      if (newer) showStartUpdate(remote);
-      // Settings-knop: direct toepassen
+      if (remote && cmpVersion(runningVersion, remote) < 0) showStartUpdate(remote);
       await applyUpdateAndReload();
     }
   }
@@ -354,7 +424,6 @@
       }
       deferredPrompt = null;
       hideBanner();
-      // Card blijft tot appinstalled / standalone
       showStartInstall();
       return;
     }
@@ -428,7 +497,6 @@
         /* ignore */
       }
       hideBanner();
-      // Startscherm-install blijft zichtbaar tot echt geïnstalleerd
     });
   }
 
@@ -444,6 +512,7 @@
         if (startUpdateDetail) {
           startUpdateDetail.textContent = "Update mislukt. Probeer opnieuw of herlaad handmatig.";
         }
+        updateInFlight = false;
       });
     });
   }
@@ -463,13 +532,11 @@
 
   function tryCloseApp() {
     const standalone = isStandalone();
-    // Probeer te sluiten (werkt vooral als de PWA/window door script geopend is)
     try {
       window.close();
     } catch {
       /* ignore */
     }
-    // Sommige browsers negeren close stil — check na een tick
     window.setTimeout(() => {
       if (!window.closed) {
         if (standalone) {
@@ -515,10 +582,11 @@
 
   if ("serviceWorker" in navigator) {
     window.addEventListener("load", () => {
-      navigator.serviceWorker.register("./sw.js", { scope: "./" }).catch(() => {
-        /* SW optioneel bij file:// */
-      });
-      // Stille check: toon melding op startscherm bij nieuwere server-versie
+      navigator.serviceWorker
+        .register(`./sw.js?v=${encodeURIComponent(EMBEDDED_VERSION)}`, { scope: "./" })
+        .catch(() => {
+          /* SW optioneel bij file:// */
+        });
       window.setTimeout(() => {
         probeForUpdate({ silent: true }).catch(() => {});
       }, 900);
@@ -534,7 +602,6 @@
   if (!isStandalone()) {
     showStartInstall();
     setIosHint();
-    // Bottom-banner: toon altijd instructies; Installeren-knop zichtbaar (prompt of fallback)
     if (banner) {
       if (btnInstall) {
         btnInstall.hidden = false;

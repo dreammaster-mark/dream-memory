@@ -1,12 +1,11 @@
 /* DRE@M Memory service worker — app shell + assets offline */
-const CACHE_VERSION = "dream-memory-v12-2026.0008";
+const CACHE_VERSION = "dream-memory-v13-2026.0009";
 const SHELL = [
   "./",
   "./index.html",
   "./styles.css",
   "./game.js",
   "./pwa.js",
-  "./version.json",
   "./manifest.webmanifest",
   "./assets/dream-solutions-logo.png",
   "./assets/icon-192.png",
@@ -40,6 +39,22 @@ self.addEventListener("message", (event) => {
   }
 });
 
+function isVersionJson(url) {
+  return url.pathname.endsWith("/version.json");
+}
+
+function isShellScriptOrPage(url) {
+  const p = url.pathname;
+  return (
+    p.endsWith("/") ||
+    p.endsWith("/index.html") ||
+    p.endsWith("/pwa.js") ||
+    p.endsWith("/game.js") ||
+    p.endsWith("/sw.js") ||
+    p.endsWith("/styles.css")
+  );
+}
+
 self.addEventListener("fetch", (event) => {
   const req = event.request;
   if (req.method !== "GET") return;
@@ -47,8 +62,20 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
-  // version.json altijd network-first (update-check)
-  if (url.pathname.endsWith("/version.json")) {
+  // version.json: altijd network-only (nooit cachen) — update-check moet fresh zijn
+  if (isVersionJson(url)) {
+    event.respondWith(
+      fetch(req, { cache: "no-store" }).catch(() =>
+        new Response(JSON.stringify({ version: "0" }), {
+          headers: { "Content-Type": "application/json" },
+        })
+      )
+    );
+    return;
+  }
+
+  // Shell HTML/JS/CSS: network-first zodat updates direct de laatste build pakken
+  if (isShellScriptOrPage(url)) {
     event.respondWith(
       fetch(req, { cache: "no-store" })
         .then((res) => {
@@ -58,7 +85,7 @@ self.addEventListener("fetch", (event) => {
           }
           return res;
         })
-        .catch(() => caches.match(req))
+        .catch(() => caches.match(req).then((c) => c || caches.match("./index.html")))
     );
     return;
   }
