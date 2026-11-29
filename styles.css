@@ -271,6 +271,15 @@ body {
   line-height: 1.4;
 }
 
+.start-uptodate {
+  margin: 0 auto 0.85rem;
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 0.95rem;
+  color: #7dcea0;
+  letter-spacing: 0.03em;
+}
+
 .field.is-disabled {
   opacity: 0.45;
   pointer-events: none;

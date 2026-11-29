@@ -4,7 +4,8 @@
   const DISMISS_KEY = "dream-memory-install-dismiss-v1";
   const LOCAL_VERSION_KEY = "dream-memory-running-version";
   /** Versie van déze geladen build — bump bij elke feature-release */
-  const EMBEDDED_VERSION = "2026.0002";
+  const EMBEDDED_VERSION = "2026.0003";
+  const UP_TO_DATE_MSG = "Spel up to date";
 
   const banner = document.getElementById("install-banner");
   const btnInstall = document.getElementById("btn-install");
@@ -16,6 +17,7 @@
   const startUpdateCard = document.getElementById("start-update-card");
   const startUpdateDetail = document.getElementById("start-update-detail");
   const btnStartUpdate = document.getElementById("btn-start-update");
+  const startUptodate = document.getElementById("start-uptodate");
 
   /** @type {BeforeInstallPromptEvent | null} */
   let deferredPrompt = null;
@@ -66,6 +68,10 @@
 
   function showStartUpdate(remote) {
     availableVersion = remote;
+    if (startUptodate) {
+      startUptodate.hidden = true;
+      startUptodate.setAttribute("hidden", "");
+    }
     if (!startUpdateCard) return;
     startUpdateCard.hidden = false;
     startUpdateCard.removeAttribute("hidden");
@@ -80,6 +86,18 @@
     if (!startUpdateCard) return;
     startUpdateCard.hidden = true;
     startUpdateCard.setAttribute("hidden", "");
+  }
+
+  function showUpToDate() {
+    hideStartUpdate();
+    availableVersion = null;
+    setVersionLabel(runningVersion);
+    setStatus(UP_TO_DATE_MSG);
+    if (startUptodate) {
+      startUptodate.textContent = UP_TO_DATE_MSG;
+      startUptodate.hidden = false;
+      startUptodate.removeAttribute("hidden");
+    }
   }
 
   function cmpVersion(a, b) {
@@ -195,10 +213,7 @@
       showStartUpdate(remote);
       if (!silent) setStatus(`Nieuwe versie ${remote} beschikbaar.`);
     } else {
-      hideStartUpdate();
-      availableVersion = null;
-      setVersionLabel(runningVersion);
-      if (!silent) setStatus(`Je hebt de nieuwste versie (${runningVersion}).`);
+      showUpToDate();
     }
     return { remote, newer: !!newer };
   }
