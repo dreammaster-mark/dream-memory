@@ -5,7 +5,7 @@
   const LOCAL_VERSION_KEY = "dream-memory-running-version";
   const PENDING_UPDATE_KEY = "dream-memory-pending-update";
   /** Versie van déze geladen build — bump bij elke feature-release */
-  const EMBEDDED_VERSION = "2026.0007";
+  const EMBEDDED_VERSION = "2026.0008";
   const UP_TO_DATE_MSG = "Spel up to date";
   const JUST_INSTALLED_MSG = "Laatste versie geïnstalleerd";
 

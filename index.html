@@ -124,7 +124,7 @@
       <p class="hint">Met tijdslimiet aan: latere levels iets minder tijd én meer tegels.</p>
       <div class="field">
         <span>App-versie</span>
-        <p id="app-version-label" class="version-label">Versie 2026.0007</p>
+        <p id="app-version-label" class="version-label">Versie 2026.0008</p>
         <button type="button" id="btn-check-update" class="btn btn-ghost btn-compact">
           Controleren op update
         </button>
@@ -184,8 +184,35 @@
       <button type="button" id="btn-play-replay" class="btn btn-ghost btn-compact">
         Zelfde level opnieuw
       </button>
+      <button type="button" id="btn-play-menu" class="btn btn-ghost btn-compact">
+        Menu
+      </button>
     </div>
   </section>
+
+  <!-- LEVEL MENU (tijdens spelen) -->
+  <div id="level-menu-overlay" class="auth-overlay" hidden>
+    <div class="auth-panel">
+      <h2>Menu</h2>
+      <p class="panel-text">Gespeelde levels — kies er een om opnieuw te spelen.</p>
+      <ul id="level-menu-list" class="level-menu-list" aria-label="Gespeelde levels"></ul>
+      <div class="cta-row">
+        <button type="button" id="btn-level-menu-close" class="btn btn-ghost">Sluiten</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- LEVEL CONFIRM -->
+  <div id="level-confirm-overlay" class="auth-overlay" hidden>
+    <div class="auth-panel">
+      <h2 id="level-confirm-title">Dit level opnieuw spelen?</h2>
+      <p id="level-confirm-detail" class="panel-text"></p>
+      <div class="cta-row">
+        <button type="button" id="btn-level-confirm-yes" class="btn btn-primary">Ja</button>
+        <button type="button" id="btn-level-confirm-no" class="btn btn-ghost">Nee</button>
+      </div>
+    </div>
+  </div>
 
   <!-- LEVEL CLEAR -->
   <section id="screen-clear" class="screen overlay-screen" aria-label="Level gehaald" hidden>

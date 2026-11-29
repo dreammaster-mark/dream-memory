@@ -55,6 +55,10 @@
   let currentPlayer = null;
   /** @type {"boot" | "switch"} */
   let authMode = "boot";
+  /** Timer gepauzeerd terwijl level-menu open is */
+  let menuPaused = false;
+  /** @type {number | null} level gekozen in menu, wacht op bevestiging */
+  let pendingMenuLevel = null;
 
   const $ = (id) => document.getElementById(id);
 
@@ -805,6 +809,102 @@
     startLevel();
   }
 
+  /** Levels 1…huidig level (gespeeld of bezig) */
+  function playedLevels() {
+    const max = Math.max(1, level);
+    /** @type {number[]} */
+    const out = [];
+    for (let i = 1; i <= max; i += 1) out.push(i);
+    return out;
+  }
+
+  function hideLevelConfirm() {
+    const overlay = $("level-confirm-overlay");
+    if (!overlay) return;
+    overlay.hidden = true;
+    overlay.setAttribute("hidden", "");
+    pendingMenuLevel = null;
+  }
+
+  function hideLevelMenu(opts = {}) {
+    const { resume = false } = opts;
+    const overlay = $("level-menu-overlay");
+    if (overlay) {
+      overlay.hidden = true;
+      overlay.setAttribute("hidden", "");
+    }
+    hideLevelConfirm();
+    if (resume && menuPaused && gameActive) startTimer();
+    menuPaused = false;
+  }
+
+  function renderLevelMenuList() {
+    const ul = $("level-menu-list");
+    if (!ul) return;
+    ul.innerHTML = "";
+    const levels = playedLevels();
+    levels.forEach((lvl) => {
+      const li = document.createElement("li");
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "level-menu-btn" + (lvl === level ? " is-current" : "");
+      btn.dataset.level = String(lvl);
+      const scored = levelScores[lvl - 1];
+      const best = bestAttempts[lvl];
+      let meta = "";
+      if (lvl === level) meta = "bezig";
+      else if (scored != null) meta = `+${scored}`;
+      if (best != null) meta += (meta ? " · " : "") + `beste ${best}`;
+      btn.innerHTML = `<span>Level ${lvl}</span><span class="level-menu-meta">${meta}</span>`;
+      btn.addEventListener("click", () => askReplayLevel(lvl));
+      li.appendChild(btn);
+      ul.appendChild(li);
+    });
+  }
+
+  function openLevelMenu() {
+    if (!gameActive) return;
+    stopTimer();
+    menuPaused = true;
+    hideLevelConfirm();
+    renderLevelMenuList();
+    const overlay = $("level-menu-overlay");
+    if (!overlay) return;
+    overlay.hidden = false;
+    overlay.removeAttribute("hidden");
+  }
+
+  function askReplayLevel(targetLevel) {
+    pendingMenuLevel = targetLevel;
+    const detail = $("level-confirm-detail");
+    if (detail) detail.textContent = `Level ${targetLevel}`;
+    const title = $("level-confirm-title");
+    if (title) title.textContent = "Dit level opnieuw spelen?";
+    const overlay = $("level-confirm-overlay");
+    if (!overlay) return;
+    overlay.hidden = false;
+    overlay.removeAttribute("hidden");
+  }
+
+  /**
+   * Spring naar een gespeeld level: scores vanaf dat level worden gewist,
+   * eerdere levelscores blijven; beste zetten blijven.
+   */
+  function jumpToPlayedLevel(targetLevel) {
+    const target = Math.max(1, Math.floor(Number(targetLevel) || 1));
+    stopTimer();
+    gameActive = false;
+    pendingClearUndo = false;
+    menuPaused = false;
+    levelScores = levelScores.slice(0, Math.max(0, target - 1));
+    scoreTotal = levelScores.reduce((a, b) => a + b, 0);
+    level = target;
+    if (hudScore) hudScore.textContent = String(scoreTotal);
+    saveProgress();
+    hideLevelMenu({ resume: false });
+    startLevel();
+  }
+
   // ——— Events ———
   $("btn-start").addEventListener("click", () => {
     if (!currentPlayer) {
@@ -856,6 +956,20 @@
   $("btn-play-replay").addEventListener("click", () => {
     if (!gameActive && !pendingClearUndo) return;
     replaySameLevel({ undoClear: false });
+  });
+  $("btn-play-menu")?.addEventListener("click", () => {
+    if (!gameActive) return;
+    openLevelMenu();
+  });
+  $("btn-level-menu-close")?.addEventListener("click", () => {
+    hideLevelMenu({ resume: true });
+  });
+  $("btn-level-confirm-no")?.addEventListener("click", () => {
+    hideLevelConfirm();
+  });
+  $("btn-level-confirm-yes")?.addEventListener("click", () => {
+    if (pendingMenuLevel == null) return;
+    jumpToPlayedLevel(pendingMenuLevel);
   });
   $("btn-clear-home").addEventListener("click", () => {
     stopTimer();
