@@ -85,6 +85,7 @@
       <div class="cta-row">
         <button type="button" id="btn-start" class="btn btn-primary">Start</button>
         <button type="button" id="btn-new-game" class="btn btn-ghost" hidden>Nieuw spel (level 1)</button>
+        <button type="button" id="btn-start-menu" class="btn btn-ghost">Menu</button>
         <button type="button" id="btn-settings" class="btn btn-ghost">Instellingen</button>
         <button type="button" id="btn-stop-start" class="btn btn-ghost">Stoppen</button>
       </div>
@@ -124,7 +125,7 @@
       <p class="hint">Met tijdslimiet aan: latere levels iets minder tijd én meer tegels.</p>
       <div class="field">
         <span>App-versie</span>
-        <p id="app-version-label" class="version-label">Versie 2026.0009</p>
+        <p id="app-version-label" class="version-label">Versie 2026.0010</p>
         <button type="button" id="btn-check-update" class="btn btn-ghost btn-compact">
           Controleren op update
         </button>
@@ -190,14 +191,15 @@
     </div>
   </section>
 
-  <!-- LEVEL MENU (tijdens spelen) -->
+  <!-- LEVEL MENU (start + tijdens spelen) -->
   <div id="level-menu-overlay" class="auth-overlay" hidden>
     <div class="auth-panel">
       <h2>Menu</h2>
       <p class="panel-text">Gespeelde levels — kies er een om opnieuw te spelen.</p>
       <ul id="level-menu-list" class="level-menu-list" aria-label="Gespeelde levels"></ul>
+      <p id="level-menu-empty" class="panel-text" hidden>Nog geen gespeelde levels.</p>
       <div class="cta-row">
-        <button type="button" id="btn-level-menu-close" class="btn btn-ghost">Sluiten</button>
+        <button type="button" id="btn-level-menu-home" class="btn btn-primary">Startscherm</button>
       </div>
     </div>
   </div>

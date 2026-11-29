@@ -2,7 +2,7 @@
 
 PWA memory-webapp (HTML/CSS/JS). Live: https://dreammaster-mark.github.io/dream-memory/
 
-Versie **2026.0009** — PWA-updatefix (altijd laatste `version.json`, na update “Laatste versie geïnstalleerd”).
+Versie **2026.0010** — **Menu** op startscherm (gespeelde levels) + knop **Startscherm** in het menu.
 
 ```bash
 python3 -m http.server 8765 --bind 127.0.0.1

@@ -55,8 +55,10 @@
   let currentPlayer = null;
   /** @type {"boot" | "switch"} */
   let authMode = "boot";
-  /** Timer gepauzeerd terwijl level-menu open is */
+  /** Timer gepauzeerd terwijl level-menu open is (tijdens spelen) */
   let menuPaused = false;
+  /** Menu geopend vanaf startscherm (niet midden in een level) */
+  let menuFromStart = false;
   /** @type {number | null} level gekozen in menu, wacht op bevestiging */
   let pendingMenuLevel = null;
 
@@ -809,9 +811,11 @@
     startLevel();
   }
 
-  /** Levels 1…huidig level (gespeeld of bezig) */
+  /** Levels 1…huidig level (gespeeld of bezig); leeg als nog geen voortgang */
   function playedLevels() {
-    const max = Math.max(1, level);
+    const maxFromScores = levelScores.length;
+    const hasProgress = maxFromScores > 0 || gameActive || Boolean(loadProgress());
+    const max = hasProgress ? Math.max(maxFromScores, level, 1) : 0;
     /** @type {number[]} */
     const out = [];
     for (let i = 1; i <= max; i += 1) out.push(i);
@@ -826,33 +830,54 @@
     pendingMenuLevel = null;
   }
 
-  function hideLevelMenu(opts = {}) {
-    const { resume = false } = opts;
+  function hideLevelMenu() {
     const overlay = $("level-menu-overlay");
     if (overlay) {
       overlay.hidden = true;
       overlay.setAttribute("hidden", "");
     }
     hideLevelConfirm();
-    if (resume && menuPaused && gameActive) startTimer();
     menuPaused = false;
+    menuFromStart = false;
+  }
+
+  function goToStartFromMenu() {
+    stopTimer();
+    if (gameActive) {
+      gameActive = false;
+      saveProgress();
+    }
+    hideLevelMenu();
+    syncStartButtons();
+    showScreen("start");
   }
 
   function renderLevelMenuList() {
     const ul = $("level-menu-list");
+    const empty = $("level-menu-empty");
     if (!ul) return;
     ul.innerHTML = "";
     const levels = playedLevels();
+    if (empty) {
+      if (levels.length === 0) {
+        empty.hidden = false;
+        empty.removeAttribute("hidden");
+      } else {
+        empty.hidden = true;
+        empty.setAttribute("hidden", "");
+      }
+    }
     levels.forEach((lvl) => {
       const li = document.createElement("li");
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = "level-menu-btn" + (lvl === level ? " is-current" : "");
+      const isCurrent = gameActive && lvl === level;
+      btn.className = "level-menu-btn" + (isCurrent ? " is-current" : "");
       btn.dataset.level = String(lvl);
       const scored = levelScores[lvl - 1];
       const best = bestAttempts[lvl];
       let meta = "";
-      if (lvl === level) meta = "bezig";
+      if (isCurrent) meta = "bezig";
       else if (scored != null) meta = `+${scored}`;
       if (best != null) meta += (meta ? " · " : "") + `beste ${best}`;
       btn.innerHTML = `<span>Level ${lvl}</span><span class="level-menu-meta">${meta}</span>`;
@@ -862,16 +887,38 @@
     });
   }
 
-  function openLevelMenu() {
-    if (!gameActive) return;
-    stopTimer();
-    menuPaused = true;
+  function showLevelMenuOverlay() {
     hideLevelConfirm();
     renderLevelMenuList();
     const overlay = $("level-menu-overlay");
     if (!overlay) return;
     overlay.hidden = false;
     overlay.removeAttribute("hidden");
+  }
+
+  function openLevelMenuFromPlay() {
+    if (!gameActive) return;
+    stopTimer();
+    menuPaused = true;
+    menuFromStart = false;
+    showLevelMenuOverlay();
+  }
+
+  function openLevelMenuFromStart() {
+    if (!currentPlayer) {
+      showAuthOverlay("boot");
+      return;
+    }
+    const progress = loadProgress();
+    if (progress) applyProgress(progress);
+    else {
+      level = 1;
+      scoreTotal = 0;
+      levelScores = [];
+    }
+    menuPaused = false;
+    menuFromStart = true;
+    showLevelMenuOverlay();
   }
 
   function askReplayLevel(targetLevel) {
@@ -896,12 +943,13 @@
     gameActive = false;
     pendingClearUndo = false;
     menuPaused = false;
+    menuFromStart = false;
     levelScores = levelScores.slice(0, Math.max(0, target - 1));
     scoreTotal = levelScores.reduce((a, b) => a + b, 0);
     level = target;
     if (hudScore) hudScore.textContent = String(scoreTotal);
     saveProgress();
-    hideLevelMenu({ resume: false });
+    hideLevelMenu();
     startLevel();
   }
 
@@ -959,10 +1007,13 @@
   });
   $("btn-play-menu")?.addEventListener("click", () => {
     if (!gameActive) return;
-    openLevelMenu();
+    openLevelMenuFromPlay();
   });
-  $("btn-level-menu-close")?.addEventListener("click", () => {
-    hideLevelMenu({ resume: true });
+  $("btn-start-menu")?.addEventListener("click", () => {
+    openLevelMenuFromStart();
+  });
+  $("btn-level-menu-home")?.addEventListener("click", () => {
+    goToStartFromMenu();
   });
   $("btn-level-confirm-no")?.addEventListener("click", () => {
     hideLevelConfirm();
