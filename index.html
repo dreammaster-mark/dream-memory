@@ -30,8 +30,30 @@
     </div>
   </aside>
 
+  <!-- AUTH -->
+  <div id="auth-overlay" class="auth-overlay" hidden>
+    <div class="auth-panel">
+      <h2 id="auth-title">Welkom</h2>
+      <p id="auth-lead" class="panel-text">Kies een naam (max. 10 tekens) en een wachtwoord.</p>
+      <label class="field">
+        <span>Naam</span>
+        <input id="auth-name" class="text-input" type="text" maxlength="10" autocomplete="username" />
+      </label>
+      <label class="field">
+        <span>Wachtwoord</span>
+        <input id="auth-pass" class="text-input" type="password" maxlength="64" autocomplete="current-password" />
+      </label>
+      <p id="auth-error" class="auth-error" hidden></p>
+      <div class="cta-row">
+        <button type="button" id="btn-auth-ok" class="btn btn-primary">Bevestigen</button>
+        <button type="button" id="btn-auth-cancel" class="btn btn-ghost" hidden>Annuleren</button>
+      </div>
+    </div>
+  </div>
+
   <!-- START -->
   <section id="screen-start" class="screen screen-start active" aria-label="Startscherm">
+    <p id="player-badge-start" class="player-badge" hidden></p>
     <div class="hero">
       <img
         class="hero-logo"
@@ -66,6 +88,11 @@
         <button type="button" id="btn-settings" class="btn btn-ghost">Instellingen</button>
         <button type="button" id="btn-stop-start" class="btn btn-ghost">Stoppen</button>
       </div>
+      <div class="start-footer">
+        <button type="button" id="btn-switch-player" class="btn btn-ghost btn-compact">
+          Andere speler
+        </button>
+      </div>
     </div>
   </section>
 
@@ -97,7 +124,7 @@
       <p class="hint">Met tijdslimiet aan: latere levels iets minder tijd én meer tegels.</p>
       <div class="field">
         <span>App-versie</span>
-        <p id="app-version-label" class="version-label">Versie 2026.0006</p>
+        <p id="app-version-label" class="version-label">Versie 2026.0007</p>
         <button type="button" id="btn-check-update" class="btn btn-ghost btn-compact">
           Controleren op update
         </button>
@@ -130,6 +157,7 @@
       <div class="hud-brand">
         <img src="assets/dream-solutions-logo.png" alt="" width="36" height="37" />
         <span>DRE@M</span>
+        <span id="player-badge-play" class="player-badge-inline" hidden></span>
       </div>
       <div class="hud-stats">
         <div class="stat" title="Level">

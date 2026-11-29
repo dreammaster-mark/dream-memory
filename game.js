@@ -6,9 +6,10 @@
   const LATE_COLS = 5;
   const LATE_START_ROWS = 8; // eerste late level = 5×8
   const STORAGE_KEY = "dream-memory-settings-v1";
-  const PROGRESS_KEY = "dream-memory-progress-v1";
-  /** Best (laagste) aantal zetten per level — zet = 2 tegels omdraaien */
-  const BEST_ATTEMPTS_KEY = "dream-memory-best-attempts-v1";
+  const PLAYERS_KEY = "dream-memory-players-v1";
+  const LEGACY_PROGRESS_KEY = "dream-memory-progress-v1";
+  const LEGACY_BEST_KEY = "dream-memory-best-attempts-v1";
+  const NAME_MAX = 10;
 
   /** Pair symbols — original shapes/emoji, no copyrighted characters */
   const SYMBOLS = [
@@ -49,7 +50,11 @@
   /** True nadat huidig level net gehaald is (score al bijgeschreven) */
   let pendingClearUndo = false;
   /** @type {Record<number, number>} level → beste (min) zetten bij clear */
-  let bestAttempts = loadBestAttempts();
+  let bestAttempts = {};
+  /** @type {string | null} */
+  let currentPlayer = null;
+  /** @type {"boot" | "switch"} */
+  let authMode = "boot";
 
   const $ = (id) => document.getElementById(id);
 
@@ -96,9 +101,47 @@
     localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
   }
 
-  function loadProgress() {
+  function progressKey(name) {
+    return `dream-memory-progress-v1:${name}`;
+  }
+
+  function bestKey(name) {
+    return `dream-memory-best-attempts-v1:${name}`;
+  }
+
+  function loadPlayersStore() {
     try {
-      const raw = localStorage.getItem(PROGRESS_KEY);
+      const raw = localStorage.getItem(PLAYERS_KEY);
+      if (!raw) return { lastPlayer: null, accounts: {} };
+      const parsed = JSON.parse(raw);
+      return {
+        lastPlayer: typeof parsed.lastPlayer === "string" ? parsed.lastPlayer : null,
+        accounts:
+          parsed.accounts && typeof parsed.accounts === "object" ? parsed.accounts : {},
+      };
+    } catch {
+      return { lastPlayer: null, accounts: {} };
+    }
+  }
+
+  function savePlayersStore(store) {
+    localStorage.setItem(PLAYERS_KEY, JSON.stringify(store));
+  }
+
+  async function hashPassword(name, password) {
+    const data = new TextEncoder().encode(`${name.toLowerCase()}:${password}`);
+    const buf = await crypto.subtle.digest("SHA-256", data);
+    return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  }
+
+  function normalizeName(raw) {
+    return String(raw || "").trim().slice(0, NAME_MAX);
+  }
+
+  function loadProgress() {
+    if (!currentPlayer) return null;
+    try {
+      const raw = localStorage.getItem(progressKey(currentPlayer));
       if (!raw) return null;
       const p = JSON.parse(raw);
       const lvl = Math.max(1, Math.floor(Number(p.level) || 1));
@@ -113,8 +156,9 @@
   }
 
   function saveProgress() {
+    if (!currentPlayer) return;
     localStorage.setItem(
-      PROGRESS_KEY,
+      progressKey(currentPlayer),
       JSON.stringify({
         level,
         levelScores,
@@ -125,12 +169,14 @@
   }
 
   function clearProgress() {
-    localStorage.removeItem(PROGRESS_KEY);
+    if (!currentPlayer) return;
+    localStorage.removeItem(progressKey(currentPlayer));
   }
 
   function loadBestAttempts() {
+    if (!currentPlayer) return {};
     try {
-      const raw = localStorage.getItem(BEST_ATTEMPTS_KEY);
+      const raw = localStorage.getItem(bestKey(currentPlayer));
       if (!raw) return {};
       const parsed = JSON.parse(raw);
       /** @type {Record<number, number>} */
@@ -149,7 +195,159 @@
   }
 
   function saveBestAttempts() {
-    localStorage.setItem(BEST_ATTEMPTS_KEY, JSON.stringify(bestAttempts));
+    if (!currentPlayer) return;
+    localStorage.setItem(bestKey(currentPlayer), JSON.stringify(bestAttempts));
+  }
+
+  function migrateLegacyIfNeeded(name) {
+    const legacyProg = localStorage.getItem(LEGACY_PROGRESS_KEY);
+    const legacyBest = localStorage.getItem(LEGACY_BEST_KEY);
+    if (!legacyProg && !legacyBest) return;
+    if (!localStorage.getItem(progressKey(name)) && legacyProg) {
+      localStorage.setItem(progressKey(name), legacyProg);
+    }
+    if (!localStorage.getItem(bestKey(name)) && legacyBest) {
+      localStorage.setItem(bestKey(name), legacyBest);
+    }
+    localStorage.removeItem(LEGACY_PROGRESS_KEY);
+    localStorage.removeItem(LEGACY_BEST_KEY);
+  }
+
+  function applyPlayerSession(name) {
+    currentPlayer = name;
+    const store = loadPlayersStore();
+    store.lastPlayer = name;
+    savePlayersStore(store);
+    bestAttempts = loadBestAttempts();
+    const progress = loadProgress();
+    if (progress) applyProgress(progress);
+    else {
+      level = 1;
+      scoreTotal = 0;
+      levelScores = [];
+    }
+    pendingClearUndo = false;
+    updatePlayerBadges();
+    syncStartButtons();
+  }
+
+  function updatePlayerBadges() {
+    const startBadge = $("player-badge-start");
+    const playBadge = $("player-badge-play");
+    if (!currentPlayer) {
+      if (startBadge) {
+        startBadge.hidden = true;
+        startBadge.setAttribute("hidden", "");
+      }
+      if (playBadge) {
+        playBadge.hidden = true;
+        playBadge.setAttribute("hidden", "");
+      }
+      return;
+    }
+    if (startBadge) {
+      startBadge.textContent = `Speler: ${currentPlayer}`;
+      startBadge.hidden = false;
+      startBadge.removeAttribute("hidden");
+    }
+    if (playBadge) {
+      playBadge.textContent = currentPlayer;
+      playBadge.hidden = false;
+      playBadge.removeAttribute("hidden");
+    }
+  }
+
+  function showAuthOverlay(mode) {
+    authMode = mode;
+    const overlay = $("auth-overlay");
+    const title = $("auth-title");
+    const lead = $("auth-lead");
+    const cancel = $("btn-auth-cancel");
+    const err = $("auth-error");
+    const nameInput = $("auth-name");
+    const passInput = $("auth-pass");
+    if (!overlay) return;
+    if (err) {
+      err.hidden = true;
+      err.textContent = "";
+    }
+    if (nameInput) nameInput.value = "";
+    if (passInput) passInput.value = "";
+    if (mode === "boot") {
+      if (title) title.textContent = "Welkom";
+      if (lead) lead.textContent = "Eerste keer? Kies een naam (max. 10) en een wachtwoord.";
+      if (cancel) {
+        cancel.hidden = true;
+        cancel.setAttribute("hidden", "");
+      }
+    } else {
+      if (title) title.textContent = "Andere speler";
+      if (lead)
+        lead.textContent =
+          "Bestaande naam + wachtwoord = inloggen. Nieuwe naam = nieuwe speler registreren.";
+      if (cancel) {
+        cancel.hidden = false;
+        cancel.removeAttribute("hidden");
+      }
+    }
+    overlay.hidden = false;
+    overlay.removeAttribute("hidden");
+    if (nameInput) nameInput.focus();
+  }
+
+  function hideAuthOverlay() {
+    const overlay = $("auth-overlay");
+    if (!overlay) return;
+    overlay.hidden = true;
+    overlay.setAttribute("hidden", "");
+  }
+
+  function setAuthError(msg) {
+    const err = $("auth-error");
+    if (!err) return;
+    err.textContent = msg;
+    err.hidden = false;
+    err.removeAttribute("hidden");
+  }
+
+  function findAccountName(store, name) {
+    const lower = name.toLowerCase();
+    return Object.keys(store.accounts).find((k) => k.toLowerCase() === lower) || null;
+  }
+
+  async function submitAuth() {
+    let name = normalizeName($("auth-name")?.value);
+    const password = String($("auth-pass")?.value || "");
+    if (!name) {
+      setAuthError("Vul een naam in (max. 10 tekens).");
+      return;
+    }
+    if (!password) {
+      setAuthError("Vul een wachtwoord in.");
+      return;
+    }
+    const store = loadPlayersStore();
+    const existingKey = findAccountName(store, name);
+    const passHash = await hashPassword(name, password);
+
+    if (existingKey) {
+      name = existingKey;
+      if (store.accounts[existingKey].passHash !== passHash) {
+        setAuthError("Verkeerd wachtwoord voor deze speler.");
+        return;
+      }
+    } else {
+      store.accounts[name] = { passHash, createdAt: Date.now() };
+      savePlayersStore(store);
+      if (Object.keys(store.accounts).length === 1) migrateLegacyIfNeeded(name);
+    }
+
+    if (currentPlayer && currentPlayer !== name) {
+      saveProgress();
+      saveBestAttempts();
+    }
+    applyPlayerSession(name);
+    hideAuthOverlay();
   }
 
   /**
@@ -496,15 +694,17 @@
     const attempt = recordBestAttempts(level, levelMoves);
     pendingClearUndo = true;
     // Voortgang bewaren op het volgende level (hervatten na menu)
-    localStorage.setItem(
-      PROGRESS_KEY,
-      JSON.stringify({
-        level: level + 1,
-        levelScores,
-        scoreTotal,
-        updatedAt: Date.now(),
-      })
-    );
+    if (currentPlayer) {
+      localStorage.setItem(
+        progressKey(currentPlayer),
+        JSON.stringify({
+          level: level + 1,
+          levelScores,
+          scoreTotal,
+          updatedAt: Date.now(),
+        })
+      );
+    }
 
     $("clear-title").textContent = `Level ${level} gehaald!`;
     const timeBit = settings.timeLimitEnabled
@@ -606,10 +806,22 @@
   }
 
   // ——— Events ———
-  $("btn-start").addEventListener("click", continueOrStart);
+  $("btn-start").addEventListener("click", () => {
+    if (!currentPlayer) {
+      showAuthOverlay("boot");
+      return;
+    }
+    continueOrStart();
+  });
   const btnNewGame = $("btn-new-game");
   if (btnNewGame) {
-    btnNewGame.addEventListener("click", startNewGame);
+    btnNewGame.addEventListener("click", () => {
+      if (!currentPlayer) {
+        showAuthOverlay("boot");
+        return;
+      }
+      startNewGame();
+    });
   }
   $("btn-settings").addEventListener("click", () => {
     syncSettingsUI();
@@ -662,7 +874,40 @@
     showScreen("start");
   });
 
+  $("btn-switch-player")?.addEventListener("click", () => {
+    if (gameActive) {
+      stopTimer();
+      gameActive = false;
+      saveProgress();
+      saveBestAttempts();
+    }
+    showAuthOverlay(currentPlayer ? "switch" : "boot");
+  });
+  $("btn-auth-ok")?.addEventListener("click", () => {
+    submitAuth().catch(() => setAuthError("Inloggen mislukt. Probeer opnieuw."));
+  });
+  $("btn-auth-cancel")?.addEventListener("click", () => {
+    if (authMode === "switch" && currentPlayer) hideAuthOverlay();
+  });
+  $("auth-pass")?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      submitAuth().catch(() => setAuthError("Inloggen mislukt. Probeer opnieuw."));
+    }
+  });
+
   syncSettingsUI();
-  syncStartButtons();
   showScreen("start");
+
+  // Auto-login laatste speler, anders registratie vragen
+  const bootStore = loadPlayersStore();
+  if (bootStore.lastPlayer && bootStore.accounts[bootStore.lastPlayer]) {
+    applyPlayerSession(bootStore.lastPlayer);
+  } else if (Object.keys(bootStore.accounts).length === 0) {
+    showAuthOverlay("boot");
+  } else if (bootStore.lastPlayer) {
+    // lastPlayer zonder account — vraag opnieuw
+    showAuthOverlay("boot");
+  } else {
+    showAuthOverlay("switch");
+  }
 })();
