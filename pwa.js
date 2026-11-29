@@ -3,8 +3,8 @@
 
   const DISMISS_KEY = "dream-memory-install-dismiss-v1";
   const LOCAL_VERSION_KEY = "dream-memory-running-version";
-  /** Ingebouwde fallback; echte bron is version.json */
-  const EMBEDDED_VERSION = "2026.0001";
+  /** Versie van déze geladen build — bump bij elke feature-release */
+  const EMBEDDED_VERSION = "2026.0002";
 
   const banner = document.getElementById("install-banner");
   const btnInstall = document.getElementById("btn-install");
@@ -13,10 +13,15 @@
   const versionLabel = document.getElementById("app-version-label");
   const updateStatus = document.getElementById("update-status");
   const btnCheckUpdate = document.getElementById("btn-check-update");
+  const startUpdateCard = document.getElementById("start-update-card");
+  const startUpdateDetail = document.getElementById("start-update-detail");
+  const btnStartUpdate = document.getElementById("btn-start-update");
 
   /** @type {BeforeInstallPromptEvent | null} */
   let deferredPrompt = null;
   let runningVersion = EMBEDDED_VERSION;
+  /** @type {string | null} */
+  let availableVersion = null;
 
   function isStandalone() {
     return (
@@ -59,8 +64,25 @@
     }
   }
 
+  function showStartUpdate(remote) {
+    availableVersion = remote;
+    if (!startUpdateCard) return;
+    startUpdateCard.hidden = false;
+    startUpdateCard.removeAttribute("hidden");
+    if (startUpdateDetail) {
+      startUpdateDetail.textContent =
+        `Er is een nieuwe versie (${remote}). Jij draait nu ${runningVersion}. Tik om te updaten en te herladen.`;
+    }
+    setVersionLabel(runningVersion, remote);
+  }
+
+  function hideStartUpdate() {
+    if (!startUpdateCard) return;
+    startUpdateCard.hidden = true;
+    startUpdateCard.setAttribute("hidden", "");
+  }
+
   function cmpVersion(a, b) {
-    // "2026.0001" → [2026, 1]
     const pa = String(a).split(".").map((x) => parseInt(x, 10) || 0);
     const pb = String(b).split(".").map((x) => parseInt(x, 10) || 0);
     const n = Math.max(pa.length, pb.length);
@@ -79,28 +101,15 @@
     return String(data.version || "").trim();
   }
 
-  async function loadRunningVersion() {
-    try {
-      const cached = await fetch("./version.json", { cache: "force-cache" }).then((r) =>
-        r.ok ? r.json() : null
-      );
-      if (cached && cached.version) {
-        runningVersion = String(cached.version);
-      }
-    } catch {
-      try {
-        const stored = localStorage.getItem(LOCAL_VERSION_KEY);
-        if (stored) runningVersion = stored;
-      } catch {
-        /* ignore */
-      }
-    }
+  function initRunningVersion() {
+    runningVersion = EMBEDDED_VERSION;
     try {
       localStorage.setItem(LOCAL_VERSION_KEY, runningVersion);
     } catch {
       /* ignore */
     }
     setVersionLabel(runningVersion);
+    hideStartUpdate();
   }
 
   async function waitForControllerChange(timeoutMs) {
@@ -127,60 +136,83 @@
     return false;
   }
 
-  async function checkForUpdate() {
-    setStatus("Bezig met controleren…");
-    let remote = null;
-    let versionNewer = false;
+  async function refreshServiceWorker() {
+    if (!("serviceWorker" in navigator)) return false;
     let swUpdated = false;
-
     try {
-      remote = await fetchRemoteVersion();
-      if (remote) {
-        versionNewer = cmpVersion(runningVersion, remote) < 0;
-        setVersionLabel(runningVersion, versionNewer ? remote : null);
+      const reg = await navigator.serviceWorker.getRegistration("./");
+      if (!reg) return false;
+      await reg.update();
+      swUpdated = await activateWaitingWorker(reg);
+      if (reg.installing) {
+        await new Promise((resolve) => {
+          const w = reg.installing;
+          if (!w) return resolve();
+          w.addEventListener("statechange", () => {
+            if (w.state === "installed" || w.state === "activated") resolve();
+          });
+          window.setTimeout(resolve, 5000);
+        });
+        swUpdated = (await activateWaitingWorker(reg)) || swUpdated;
       }
     } catch {
-      setStatus("Kon versie niet ophalen (offline?). Probeer later opnieuw.");
+      /* ignore */
     }
+    return swUpdated;
+  }
 
-    if ("serviceWorker" in navigator) {
-      try {
-        const reg = await navigator.serviceWorker.getRegistration("./");
-        if (reg) {
-          await reg.update();
-          swUpdated = await activateWaitingWorker(reg);
-          // Nieuwe install kan nog lopen
-          if (reg.installing) {
-            await new Promise((resolve) => {
-              const w = reg.installing;
-              if (!w) return resolve();
-              w.addEventListener("statechange", () => {
-                if (w.state === "installed" || w.state === "activated") resolve();
-              });
-              window.setTimeout(resolve, 5000);
-            });
-            swUpdated = (await activateWaitingWorker(reg)) || swUpdated;
-          }
+  async function applyUpdateAndReload() {
+    setStatus("Update wordt geïnstalleerd…");
+    if (startUpdateDetail) {
+      startUpdateDetail.textContent = "Bezig met updaten… even geduld.";
+    }
+    try {
+      await refreshServiceWorker();
+      // Wis cache van shell-bestanden via unregister? skipWaiting is genoeg
+      if (availableVersion) {
+        try {
+          localStorage.setItem(LOCAL_VERSION_KEY, availableVersion);
+        } catch {
+          /* ignore */
         }
-      } catch {
-        /* ignore SW errors */
       }
+    } catch {
+      /* ignore */
     }
+    window.location.reload();
+  }
 
-    if (versionNewer || swUpdated) {
-      const tip = remote ? `Nieuwe versie ${remote} beschikbaar.` : "Er is een update klaar.";
-      setStatus(`${tip} App wordt vernieuwd…`);
-      window.setTimeout(() => {
-        window.location.reload();
-      }, 600);
-      return;
+  async function probeForUpdate({ silent }) {
+    let remote = null;
+    try {
+      remote = await fetchRemoteVersion();
+    } catch {
+      if (!silent) setStatus("Kon versie niet ophalen (offline?). Probeer later opnieuw.");
+      return { remote: null, newer: false };
     }
-
-    if (remote) {
-      setStatus(`Je hebt de nieuwste versie (${runningVersion}).`);
+    const newer = remote && cmpVersion(runningVersion, remote) < 0;
+    if (newer) {
+      showStartUpdate(remote);
+      if (!silent) setStatus(`Nieuwe versie ${remote} beschikbaar.`);
+    } else {
+      hideStartUpdate();
+      availableVersion = null;
       setVersionLabel(runningVersion);
-    } else if (!updateStatus?.textContent.includes("offline")) {
-      setStatus(`Geen update gevonden. Huidige versie: ${runningVersion}.`);
+      if (!silent) setStatus(`Je hebt de nieuwste versie (${runningVersion}).`);
+    }
+    return { remote, newer: !!newer };
+  }
+
+  async function checkForUpdate() {
+    setStatus("Bezig met controleren…");
+    const { remote, newer } = await probeForUpdate({ silent: false });
+    const swUpdated = await refreshServiceWorker();
+    if (newer || swUpdated) {
+      const tip = remote ? `Nieuwe versie ${remote} beschikbaar.` : "Er is een update klaar.";
+      setStatus(`${tip} Tik “Nu updaten” op het startscherm, of wacht…`);
+      if (newer) showStartUpdate(remote);
+      // Settings-knop: direct toepassen
+      await applyUpdateAndReload();
     }
   }
 
@@ -258,15 +290,33 @@
     });
   }
 
+  if (btnStartUpdate) {
+    btnStartUpdate.addEventListener("click", () => {
+      applyUpdateAndReload().catch(() => {
+        if (startUpdateDetail) {
+          startUpdateDetail.textContent = "Update mislukt. Probeer opnieuw of herlaad handmatig.";
+        }
+      });
+    });
+  }
+
   if ("serviceWorker" in navigator) {
     window.addEventListener("load", () => {
       navigator.serviceWorker.register("./sw.js", { scope: "./" }).catch(() => {
         /* SW optioneel bij file:// */
       });
+      // Stille check: toon melding op startscherm bij nieuwere server-versie
+      window.setTimeout(() => {
+        probeForUpdate({ silent: true }).catch(() => {});
+      }, 900);
     });
+  } else {
+    window.setTimeout(() => {
+      probeForUpdate({ silent: true }).catch(() => {});
+    }, 900);
   }
 
-  loadRunningVersion();
+  initRunningVersion();
 
   if (!isStandalone()) {
     setIosHint();

@@ -245,6 +245,32 @@ body {
   letter-spacing: 0.04em;
 }
 
+.start-update-card {
+  width: min(100%, 360px);
+  margin: 0 auto 1.1rem;
+  padding: 0.85rem 1rem;
+  border-radius: 12px;
+  text-align: center;
+  background: rgba(198, 40, 40, 0.18);
+  border: 1.5px solid rgba(229, 57, 53, 0.55);
+  animation: rise-in 0.45s ease-out both;
+}
+
+.start-update-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: 1.05rem;
+  color: var(--red-soft);
+}
+
+.start-update-detail {
+  margin: 0.35rem 0 0.75rem;
+  font-size: 0.88rem;
+  color: var(--ink);
+  line-height: 1.4;
+}
+
 .field.is-disabled {
   opacity: 0.45;
   pointer-events: none;
