@@ -3,9 +3,11 @@
 
   const DISMISS_KEY = "dream-memory-install-dismiss-v1";
   const LOCAL_VERSION_KEY = "dream-memory-running-version";
+  const PENDING_UPDATE_KEY = "dream-memory-pending-update";
   /** Versie van déze geladen build — bump bij elke feature-release */
-  const EMBEDDED_VERSION = "2026.0005";
+  const EMBEDDED_VERSION = "2026.0006";
   const UP_TO_DATE_MSG = "Spel up to date";
+  const JUST_INSTALLED_MSG = "Laatste versie geïnstalleerd";
 
   const banner = document.getElementById("install-banner");
   const btnInstall = document.getElementById("btn-install");
@@ -97,16 +99,24 @@
     startUpdateCard.setAttribute("hidden", "");
   }
 
-  function showUpToDate() {
+  function showVersionOk(message) {
     hideStartUpdate();
     availableVersion = null;
     setVersionLabel(runningVersion);
-    setStatus(UP_TO_DATE_MSG);
+    setStatus(message);
     if (startUptodate) {
-      startUptodate.textContent = UP_TO_DATE_MSG;
+      startUptodate.textContent = message;
       startUptodate.hidden = false;
       startUptodate.removeAttribute("hidden");
     }
+  }
+
+  function showUpToDate() {
+    showVersionOk(UP_TO_DATE_MSG);
+  }
+
+  function showJustInstalled() {
+    showVersionOk(JUST_INSTALLED_MSG);
   }
 
   function cmpVersion(a, b) {
@@ -129,6 +139,7 @@
   }
 
   function initRunningVersion() {
+    // Bron van waarheid voor “wat draait nu”: de geladen JS-build
     runningVersion = EMBEDDED_VERSION;
     try {
       localStorage.setItem(LOCAL_VERSION_KEY, runningVersion);
@@ -137,6 +148,27 @@
     }
     setVersionLabel(runningVersion);
     hideStartUpdate();
+
+    // Na “Nu updaten” + reload: toon bevestiging i.p.v. opnieuw “Update beschikbaar”
+    try {
+      const pending = localStorage.getItem(PENDING_UPDATE_KEY);
+      if (pending && cmpVersion(runningVersion, pending) >= 0) {
+        localStorage.removeItem(PENDING_UPDATE_KEY);
+        showJustInstalled();
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+
+  async function clearAppCaches() {
+    if (!("caches" in window)) return;
+    try {
+      const keys = await caches.keys();
+      await Promise.all(keys.map((k) => caches.delete(k)));
+    } catch {
+      /* ignore */
+    }
   }
 
   async function waitForControllerChange(timeoutMs) {
@@ -193,20 +225,26 @@
     if (startUpdateDetail) {
       startUpdateDetail.textContent = "Bezig met updaten… even geduld.";
     }
+    const target = availableVersion || EMBEDDED_VERSION;
+    try {
+      localStorage.setItem(PENDING_UPDATE_KEY, target);
+      localStorage.setItem(LOCAL_VERSION_KEY, target);
+    } catch {
+      /* ignore */
+    }
     try {
       await refreshServiceWorker();
-      // Wis cache van shell-bestanden via unregister? skipWaiting is genoeg
-      if (availableVersion) {
-        try {
-          localStorage.setItem(LOCAL_VERSION_KEY, availableVersion);
-        } catch {
-          /* ignore */
-        }
+      await clearAppCaches();
+      // Opnieuw SW registreren zodat verse shell in cache komt
+      if ("serviceWorker" in navigator) {
+        await navigator.serviceWorker.register("./sw.js", { scope: "./" }).catch(() => {});
       }
     } catch {
       /* ignore */
     }
-    window.location.reload();
+    const url = new URL(window.location.href);
+    url.searchParams.set("v", target);
+    window.location.replace(url.pathname + url.search + url.hash);
   }
 
   async function probeForUpdate({ silent }) {
@@ -215,16 +253,42 @@
       remote = await fetchRemoteVersion();
     } catch {
       if (!silent) setStatus("Kon versie niet ophalen (offline?). Probeer later opnieuw.");
+      // Geen remote: als we net geüpdatet hebben, toon succes
+      try {
+        const pending = localStorage.getItem(PENDING_UPDATE_KEY);
+        if (pending && cmpVersion(runningVersion, pending) >= 0) {
+          localStorage.removeItem(PENDING_UPDATE_KEY);
+          showJustInstalled();
+          return { remote: null, newer: false };
+        }
+      } catch {
+        /* ignore */
+      }
       return { remote: null, newer: false };
     }
-    const newer = remote && cmpVersion(runningVersion, remote) < 0;
+
+    // Local = EMBEDDED (geladen build); remote = version.json op de server
+    const newer = cmpVersion(runningVersion, remote) < 0;
     if (newer) {
       showStartUpdate(remote);
       if (!silent) setStatus(`Nieuwe versie ${remote} beschikbaar.`);
-    } else {
-      showUpToDate();
+      return { remote, newer: true };
     }
-    return { remote, newer: !!newer };
+
+    // Up to date: pending clearen en juiste tekst tonen
+    let justInstalled = false;
+    try {
+      const pending = localStorage.getItem(PENDING_UPDATE_KEY);
+      if (pending && cmpVersion(runningVersion, pending) >= 0) {
+        localStorage.removeItem(PENDING_UPDATE_KEY);
+        justInstalled = true;
+      }
+    } catch {
+      /* ignore */
+    }
+    if (justInstalled) showJustInstalled();
+    else showUpToDate();
+    return { remote, newer: false };
   }
 
   async function checkForUpdate() {
