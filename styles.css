@@ -39,6 +39,42 @@ body {
   -webkit-tap-highlight-color: transparent;
 }
 
+.install-banner {
+  position: fixed;
+  left: 50%;
+  bottom: calc(0.85rem + var(--safe-bottom));
+  transform: translateX(-50%);
+  z-index: 40;
+  width: min(calc(100% - 1.5rem), 400px);
+  padding: 0.9rem 1rem;
+  border-radius: 12px;
+  background: rgba(8, 32, 56, 0.94);
+  border: 1px solid rgba(126, 196, 239, 0.35);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(10px);
+}
+
+.install-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 1rem;
+}
+
+.install-hint {
+  margin: 0.35rem 0 0.65rem;
+  font-size: 0.85rem;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+.install-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.65rem;
+}
+
 .bg-atmosphere {
   position: fixed;
   inset: 0;

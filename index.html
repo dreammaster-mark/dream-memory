@@ -4,16 +4,31 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="theme-color" content="#0a2744" />
-  <meta name="description" content="Memory-spel 1 — DRE@M Solutions" />
+  <meta name="description" content="Memory-spel 1 — DRE@M Solutions. Installeerbaar, speelbaar offline." />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="DRE@M Memory" />
   <title>Memory — DRE@M Solutions</title>
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="assets/apple-touch-icon.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;600;700;800&family=Sora:wght@400;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="styles.css" />
-  <link rel="icon" type="image/png" href="assets/dream-solutions-logo.png" />
+  <link rel="icon" type="image/png" href="assets/icon-192.png" />
 </head>
 <body>
   <div class="bg-atmosphere" aria-hidden="true"></div>
+
+  <aside id="install-banner" class="install-banner" hidden>
+    <p class="install-title">Toevoegen aan startscherm</p>
+    <p id="install-hint" class="install-hint" hidden></p>
+    <div class="install-actions">
+      <button type="button" id="btn-install" class="btn btn-primary btn-compact" hidden>Installeren</button>
+      <button type="button" id="btn-install-dismiss" class="btn btn-ghost btn-compact">Later</button>
+    </div>
+  </aside>
 
   <!-- START -->
   <section id="screen-start" class="screen screen-start active" aria-label="Startscherm">
@@ -27,7 +42,7 @@
       />
       <h1 class="brand">DRE@M Solutions</h1>
       <p class="tagline">Memory-spel 1</p>
-      <p class="hero-lead">Draai tegels om, vind alle paren vóór de tijd om is.</p>
+      <p class="hero-lead">Draai tegels om, vind alle paren vóór de tijd om is. Installeerbaar op gsm, tablet en pc.</p>
       <div class="cta-row">
         <button type="button" id="btn-start" class="btn btn-primary">Start</button>
         <button type="button" id="btn-new-game" class="btn btn-ghost" hidden>Nieuw spel (level 1)</button>
@@ -134,5 +149,6 @@
   </section>
 
   <script src="game.js"></script>
+  <script src="pwa.js"></script>
 </body>
 </html>
