@@ -622,6 +622,11 @@ body {
   color: #fff;
 }
 
+.lingo-cell.locked {
+  cursor: default;
+  user-select: none;
+}
+
 .lingo-cell.present {
   background: var(--tile-present);
   border-color: #f0c040;

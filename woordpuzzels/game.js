@@ -57,6 +57,8 @@
   let finished = false;
   let round = 1;
   let currentGuess = "";
+  /** @type {(string|null)[]} letter known correct at index, or null */
+  let knownLetters = [];
   let scoreTotal = 0;
   let roundsWon = 0;
   /** @type {string | null} */
@@ -484,19 +486,63 @@
     });
   }
 
-  function paintCell(r, c, letter, state) {
+  function paintCell(r, c, letter, state, lockedCell) {
     const cell = board[r] && board[r][c];
     if (!cell) return;
     cell.textContent = letter || "";
-    cell.classList.remove("filled", "correct", "present", "absent");
+    cell.classList.remove("filled", "correct", "present", "absent", "locked");
     if (letter) cell.classList.add("filled");
     if (state) cell.classList.add(state);
+    if (lockedCell) cell.classList.add("locked");
+  }
+
+  /** Empty slots stored as space so currentGuess stays length = len */
+  function guessChars() {
+    const len = activeWordLen();
+    const padded = (currentGuess + " ".repeat(len)).slice(0, len);
+    return padded.split("").map((ch) => (ch === " " ? "" : ch));
+  }
+
+  function setGuessFromChars(chars) {
+    const len = activeWordLen();
+    const out = [];
+    for (let i = 0; i < len; i++) {
+      out.push(chars[i] || " ");
+    }
+    currentGuess = out.join("");
+  }
+
+  function setGuessChar(index, ch) {
+    const chars = guessChars();
+    chars[index] = ch || "";
+    setGuessFromChars(chars);
+  }
+
+  function seedRowFromKnown() {
+    const len = activeWordLen();
+    const chars = Array(len).fill("");
+    let firstEmpty = -1;
+    for (let i = 0; i < len; i++) {
+      if (knownLetters[i]) {
+        chars[i] = knownLetters[i];
+      } else if (firstEmpty < 0) {
+        firstEmpty = i;
+      }
+    }
+    setGuessFromChars(chars);
+    col = firstEmpty < 0 ? len : firstEmpty;
+    syncCurrentRow();
   }
 
   function syncCurrentRow() {
     const len = activeWordLen();
+    const chars = guessChars();
     for (let c = 0; c < len; c++) {
-      paintCell(row, c, currentGuess[c] || "", null);
+      if (knownLetters[c]) {
+        paintCell(row, c, knownLetters[c], "correct", true);
+      } else {
+        paintCell(row, c, chars[c] || "", null, false);
+      }
     }
   }
 
@@ -512,11 +558,13 @@
     row = 0;
     col = 0;
     currentGuess = "";
+    knownLetters = Array(len).fill(null);
     keyState = {};
     locked = false;
     finished = false;
     buildGrid();
     refreshKeyboardColors();
+    seedRowFromKnown();
     updateHud();
     if (els.btnPlayNext) {
       els.btnPlayNext.hidden = true;
@@ -591,11 +639,12 @@
   function submitGuess() {
     if (locked || finished) return;
     const len = activeWordLen();
-    if (currentGuess.length !== len) {
+    const chars = guessChars();
+    if (chars.some((ch) => !ch)) {
       setStatus(`Vul ${len} letters in`);
       return;
     }
-    const guess = currentGuess;
+    const guess = chars.join("");
     if (!wordSet(len).has(guess)) {
       setStatus("Onbekend woord — probeer een ander");
       return;
@@ -603,7 +652,7 @@
 
     const states = scoreGuess(guess, secret);
     for (let c = 0; c < len; c++) {
-      paintCell(row, c, guess[c], states[c]);
+      paintCell(row, c, guess[c], states[c], false);
       upgradeKey(guess[c], states[c]);
     }
     refreshKeyboardColors();
@@ -625,9 +674,12 @@
       return;
     }
 
+    for (let c = 0; c < len; c++) {
+      if (states[c] === "correct") knownLetters[c] = guess[c];
+    }
+
     row++;
-    col = 0;
-    currentGuess = "";
+    seedRowFromKnown();
     updateHud();
     setStatus("");
   }
@@ -640,18 +692,38 @@
       return;
     }
     if (key === "⌫" || key === "BACKSPACE") {
-      if (col > 0) {
-        col--;
-        currentGuess = currentGuess.slice(0, -1);
-        syncCurrentRow();
+      // Remove last typed letter in a non-known position (search left from col-1)
+      let i = Math.min(col, len) - 1;
+      if (i < 0) i = len - 1;
+      for (; i >= 0; i--) {
+        if (knownLetters[i]) continue;
+        if (guessChars()[i]) {
+          setGuessChar(i, "");
+          col = i;
+          syncCurrentRow();
+          break;
+        }
       }
       return;
     }
-    if (/^[A-Z]$/.test(key) && col < len) {
-      currentGuess += key;
-      col++;
-      syncCurrentRow();
-      setStatus("");
+    if (/^[A-Z]$/.test(key)) {
+      // Write into first empty non-known cell at/after col (wrap search)
+      let start = col;
+      if (start < 0 || start >= len) start = 0;
+      for (let offset = 0; offset < len; offset++) {
+        const i = (start + offset) % len;
+        if (knownLetters[i]) continue;
+        if (!guessChars()[i]) {
+          setGuessChar(i, key);
+          // Move col to next empty non-known after this cell
+          let next = i + 1;
+          while (next < len && (knownLetters[next] || guessChars()[next])) next++;
+          col = next < len ? next : len;
+          syncCurrentRow();
+          setStatus("");
+          return;
+        }
+      }
     }
   }
 
