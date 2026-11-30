@@ -3,7 +3,7 @@
 Lingo-achtige woordpuzzels (HTML/CSS/JS PWA). Live:
 https://dreammaster-mark.github.io/dream-memory/woordpuzzels/
 
-Versie **2026002** — alleen spelen of met twee via PeerJS (internet).
+Versie **2026003** — solo start bij 3 letters (langer bij goed raden, max 8), score + login blijven bewaard. Duo speelt met vaste 5 letters via PeerJS.
 
 ```bash
 # vanuit deze map

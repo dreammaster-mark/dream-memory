@@ -379,6 +379,58 @@ body {
   font-size: 0.9rem;
 }
 
+.player-badge {
+  position: absolute;
+  top: max(0.75rem, env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 5;
+  margin: 0;
+  padding: 0.35rem 0.85rem;
+  border-radius: 999px;
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 0.95rem;
+  color: var(--ink);
+  background: rgba(26, 111, 181, 0.35);
+  border: 1px solid rgba(126, 196, 239, 0.4);
+}
+
+.start-score {
+  position: absolute;
+  top: calc(max(0.75rem, env(safe-area-inset-top)) + 2.4rem);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 5;
+  margin: 0;
+  padding: 0.25rem 0.75rem;
+  border-radius: 999px;
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: 0.85rem;
+  color: var(--blue-glow);
+  background: rgba(8, 32, 56, 0.55);
+  border: 1px solid rgba(126, 196, 239, 0.28);
+}
+
+.screen-start {
+  position: relative;
+}
+
+.start-footer {
+  margin-top: 1.25rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  justify-content: center;
+}
+
+.text-input.auth-text {
+  letter-spacing: normal;
+  text-transform: none;
+  text-align: left;
+}
+
 .auth-overlay {
   position: fixed;
   inset: 0;
@@ -495,12 +547,14 @@ body {
 
 .hud-stats {
   display: flex;
-  gap: 0.65rem;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.45rem 0.55rem;
 }
 
 .stat {
   text-align: center;
-  min-width: 3.2rem;
+  min-width: 2.6rem;
 }
 
 .stat-label {
@@ -530,13 +584,14 @@ body {
   display: grid;
   grid-template-rows: repeat(var(--rows, 6), 1fr);
   gap: 6px;
-  width: min(100%, 340px);
+  width: min(100%, calc(var(--cols, 5) * 3.35rem + (var(--cols, 5) - 1) * 6px));
+  max-width: 420px;
   margin: 0.25rem auto;
 }
 
 .lingo-row {
   display: grid;
-  grid-template-columns: repeat(5, 1fr);
+  grid-template-columns: repeat(var(--cols, 5), 1fr);
   gap: 6px;
 }
 

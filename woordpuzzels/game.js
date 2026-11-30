@@ -2,7 +2,11 @@
   "use strict";
 
   const SETTINGS_KEY = "woordpuzzels-settings-v1";
-  const WORD_LEN = 5;
+  const PLAYERS_KEY = "woordpuzzels-players-v1";
+  const NAME_MAX = 10;
+  const MIN_LEN = 3;
+  const MAX_LEN = 8;
+  const DUO_WORD_LEN = 5;
   const KB_ROWS = ["QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM"];
 
   const screens = {
@@ -16,7 +20,9 @@
     grid: document.getElementById("grid"),
     keyboard: document.getElementById("keyboard"),
     playStatus: document.getElementById("play-status"),
-    hudRound: document.getElementById("hud-round"),
+    hudPlayer: document.getElementById("hud-player"),
+    hudScore: document.getElementById("hud-score"),
+    hudLength: document.getElementById("hud-length"),
     hudTry: document.getElementById("hud-try"),
     hudDuo: document.getElementById("hud-duo-stat"),
     btnPlayNext: document.getElementById("btn-play-next"),
@@ -31,6 +37,8 @@
     duoJoinError: document.getElementById("duo-join-error"),
     maxTriesRange: document.getElementById("setting-max-tries"),
     maxTriesOut: document.getElementById("out-max-tries"),
+    playerBadgeStart: document.getElementById("player-badge-start"),
+    startScore: document.getElementById("start-score"),
   };
 
   /** @type {{ maxTries: number }} */
@@ -39,6 +47,7 @@
 
   /** Game state */
   let mode = "solo"; // "solo" | "duo"
+  let wordLen = MIN_LEN;
   let secret = "";
   let row = 0;
   let col = 0;
@@ -48,6 +57,12 @@
   let finished = false;
   let round = 1;
   let currentGuess = "";
+  let scoreTotal = 0;
+  let roundsWon = 0;
+  /** @type {string | null} */
+  let currentPlayer = null;
+  /** @type {"boot" | "switch"} */
+  let authMode = "boot";
 
   /** @type {InstanceType<typeof window.WoordDuo.DuoSession> | null} */
   let duo = null;
@@ -76,6 +91,218 @@
     }
   }
 
+  function progressKey(name) {
+    return `woordpuzzels-progress-v1:${name}`;
+  }
+
+  function loadPlayersStore() {
+    try {
+      const raw = localStorage.getItem(PLAYERS_KEY);
+      if (!raw) return { lastPlayer: null, accounts: {} };
+      const parsed = JSON.parse(raw);
+      return {
+        lastPlayer: typeof parsed.lastPlayer === "string" ? parsed.lastPlayer : null,
+        accounts:
+          parsed.accounts && typeof parsed.accounts === "object" ? parsed.accounts : {},
+      };
+    } catch {
+      return { lastPlayer: null, accounts: {} };
+    }
+  }
+
+  function savePlayersStore(store) {
+    localStorage.setItem(PLAYERS_KEY, JSON.stringify(store));
+  }
+
+  async function hashPassword(name, password) {
+    const data = new TextEncoder().encode(`${name.toLowerCase()}:${password}`);
+    const buf = await crypto.subtle.digest("SHA-256", data);
+    return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  }
+
+  function normalizeName(raw) {
+    return String(raw || "").trim().slice(0, NAME_MAX);
+  }
+
+  function clampLen(n) {
+    return Math.min(MAX_LEN, Math.max(MIN_LEN, Math.floor(Number(n) || MIN_LEN)));
+  }
+
+  function loadProgress() {
+    if (!currentPlayer) return null;
+    try {
+      const raw = localStorage.getItem(progressKey(currentPlayer));
+      if (!raw) return null;
+      const p = JSON.parse(raw);
+      return {
+        scoreTotal: Math.max(0, Math.round(Number(p.scoreTotal) || 0)),
+        wordLength: clampLen(p.wordLength),
+        roundsWon: Math.max(0, Math.round(Number(p.roundsWon) || 0)),
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  function saveProgress() {
+    if (!currentPlayer) return;
+    localStorage.setItem(
+      progressKey(currentPlayer),
+      JSON.stringify({
+        scoreTotal,
+        wordLength: wordLen,
+        roundsWon,
+        updatedAt: Date.now(),
+      })
+    );
+  }
+
+  function applyPlayerSession(name) {
+    currentPlayer = name;
+    const store = loadPlayersStore();
+    store.lastPlayer = name;
+    savePlayersStore(store);
+    const progress = loadProgress();
+    if (progress) {
+      scoreTotal = progress.scoreTotal;
+      wordLen = progress.wordLength;
+      roundsWon = progress.roundsWon;
+    } else {
+      scoreTotal = 0;
+      wordLen = MIN_LEN;
+      roundsWon = 0;
+      saveProgress();
+    }
+    updatePlayerBadges();
+  }
+
+  function updatePlayerBadges() {
+    if (els.playerBadgeStart) {
+      if (currentPlayer) {
+        els.playerBadgeStart.textContent = `Speler: ${currentPlayer}`;
+        els.playerBadgeStart.hidden = false;
+        els.playerBadgeStart.removeAttribute("hidden");
+      } else {
+        els.playerBadgeStart.hidden = true;
+        els.playerBadgeStart.setAttribute("hidden", "");
+      }
+    }
+    if (els.startScore) {
+      if (currentPlayer) {
+        els.startScore.textContent = `Score: ${scoreTotal}`;
+        els.startScore.hidden = false;
+        els.startScore.removeAttribute("hidden");
+      } else {
+        els.startScore.hidden = true;
+        els.startScore.setAttribute("hidden", "");
+      }
+    }
+    if (els.hudPlayer) {
+      els.hudPlayer.textContent = currentPlayer || "—";
+    }
+    if (els.hudScore) {
+      els.hudScore.textContent = String(scoreTotal);
+    }
+  }
+
+  function showAuthOverlay(mode) {
+    authMode = mode;
+    const overlay = document.getElementById("auth-overlay");
+    const title = document.getElementById("auth-title");
+    const lead = document.getElementById("auth-lead");
+    const cancel = document.getElementById("btn-auth-cancel");
+    const err = document.getElementById("auth-error");
+    const nameInput = document.getElementById("auth-name");
+    const passInput = document.getElementById("auth-pass");
+    if (!overlay) return;
+    if (err) {
+      err.hidden = true;
+      err.textContent = "";
+      err.setAttribute("hidden", "");
+    }
+    if (nameInput) nameInput.value = "";
+    if (passInput) passInput.value = "";
+    if (mode === "boot") {
+      if (title) title.textContent = "Welkom";
+      if (lead) lead.textContent = "Eerste keer? Kies een naam (max. 10) en een wachtwoord.";
+      if (cancel) {
+        cancel.hidden = true;
+        cancel.setAttribute("hidden", "");
+      }
+    } else {
+      if (title) title.textContent = "Andere speler";
+      if (lead)
+        lead.textContent =
+          "Bestaande naam + wachtwoord = inloggen. Nieuwe naam = nieuwe speler registreren.";
+      if (cancel) {
+        cancel.hidden = false;
+        cancel.removeAttribute("hidden");
+      }
+    }
+    overlay.hidden = false;
+    overlay.removeAttribute("hidden");
+    if (nameInput) nameInput.focus();
+  }
+
+  function hideAuthOverlay() {
+    const overlay = document.getElementById("auth-overlay");
+    if (!overlay) return;
+    overlay.hidden = true;
+    overlay.setAttribute("hidden", "");
+  }
+
+  function setAuthError(msg) {
+    const err = document.getElementById("auth-error");
+    if (!err) return;
+    err.textContent = msg;
+    err.hidden = false;
+    err.removeAttribute("hidden");
+  }
+
+  function findAccountName(store, name) {
+    const lower = name.toLowerCase();
+    return Object.keys(store.accounts).find((k) => k.toLowerCase() === lower) || null;
+  }
+
+  async function submitAuth() {
+    let name = normalizeName(document.getElementById("auth-name")?.value);
+    const password = String(document.getElementById("auth-pass")?.value || "");
+    if (!name) {
+      setAuthError("Vul een naam in (max. 10 tekens).");
+      return;
+    }
+    if (!password) {
+      setAuthError("Vul een wachtwoord in.");
+      return;
+    }
+    const store = loadPlayersStore();
+    const existingKey = findAccountName(store, name);
+    const passHash = await hashPassword(name, password);
+
+    if (existingKey) {
+      name = existingKey;
+      if (store.accounts[existingKey].passHash !== passHash) {
+        setAuthError("Verkeerd wachtwoord voor deze speler.");
+        return;
+      }
+    } else {
+      store.accounts[name] = { passHash, createdAt: Date.now() };
+      savePlayersStore(store);
+    }
+
+    if (currentPlayer && currentPlayer !== name) {
+      saveProgress();
+    }
+    applyPlayerSession(name);
+    hideAuthOverlay();
+  }
+
+  function requirePlayer() {
+    if (currentPlayer) return true;
+    showAuthOverlay("boot");
+    return false;
+  }
+
   function showScreen(name) {
     Object.entries(screens).forEach(([key, el]) => {
       if (!el) return;
@@ -91,28 +318,55 @@
     });
   }
 
-  function wordList() {
-    return Array.isArray(window.NL5_WORDS) ? window.NL5_WORDS : [];
+  function activeWordLen() {
+    return mode === "duo" ? DUO_WORD_LEN : wordLen;
   }
 
-  function wordSet() {
-    return window.NL5_WORD_SET instanceof Set
-      ? window.NL5_WORD_SET
-      : new Set(wordList());
+  function wordList(len) {
+    const n = len || activeWordLen();
+    const map = window.NL_WORDS;
+    if (map && Array.isArray(map[n]) && map[n].length) return map[n];
+    if (n === 5 && Array.isArray(window.NL5_WORDS)) return window.NL5_WORDS;
+    return [];
   }
 
-  function pickSecret() {
-    const list = wordList();
-    if (!list.length) return "WOORD";
+  function wordSet(len) {
+    const n = len || activeWordLen();
+    if (window.NL_WORD_SETS && window.NL_WORD_SETS[n] instanceof Set) {
+      return window.NL_WORD_SETS[n];
+    }
+    const guesses = window.NL_GUESSES && window.NL_GUESSES[n];
+    if (Array.isArray(guesses)) return new Set(guesses);
+    if (n === 5 && window.NL5_WORD_SET instanceof Set) return window.NL5_WORD_SET;
+    return new Set(wordList(n));
+  }
+
+  function pickSecret(len) {
+    const list = wordList(len);
+    if (!list.length) {
+      const fallbacks = {
+        3: "ZON",
+        4: "HUIS",
+        5: "WOORD",
+        6: "SPELEN",
+        7: "SCHRIJF",
+        8: "SCHRIJFT",
+      };
+      return fallbacks[len] || "WOORD";
+    }
     return list[Math.floor(Math.random() * list.length)];
   }
 
-  function normalizeWord(s) {
+  function normalizeWord(s, len) {
+    const n = len || activeWordLen();
     return String(s || "")
       .toUpperCase()
       .normalize("NFC")
-      .replace(/[^A-ZÀ-ÖØ-Ý]/g, "")
-      .slice(0, WORD_LEN);
+      .replace(/Ĳ/g, "IJ")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/[^A-Z]/g, "")
+      .slice(0, n);
   }
 
   /**
@@ -122,19 +376,20 @@
    * @returns {("correct"|"present"|"absent")[]}
    */
   function scoreGuess(guess, target) {
+    const len = target.length;
     const g = guess.split("");
     const t = target.split("");
-    const result = Array(WORD_LEN).fill("absent");
+    const result = Array(len).fill("absent");
     const remain = {};
 
-    for (let i = 0; i < WORD_LEN; i++) {
+    for (let i = 0; i < len; i++) {
       if (g[i] === t[i]) {
         result[i] = "correct";
       } else {
         remain[t[i]] = (remain[t[i]] || 0) + 1;
       }
     }
-    for (let i = 0; i < WORD_LEN; i++) {
+    for (let i = 0; i < len; i++) {
       if (result[i] === "correct") continue;
       if (remain[g[i]] > 0) {
         result[i] = "present";
@@ -144,12 +399,19 @@
     return result;
   }
 
+  function pointsForWin(len, attemptsUsed) {
+    return len * 10 + (maxTries - attemptsUsed) * 5;
+  }
+
   function setStatus(msg) {
     if (els.playStatus) els.playStatus.textContent = msg || "";
   }
 
   function updateHud() {
-    if (els.hudRound) els.hudRound.textContent = String(round);
+    const len = activeWordLen();
+    if (els.hudPlayer) els.hudPlayer.textContent = currentPlayer || "—";
+    if (els.hudScore) els.hudScore.textContent = String(scoreTotal);
+    if (els.hudLength) els.hudLength.textContent = String(len);
     if (els.hudTry) els.hudTry.textContent = `${Math.min(row + 1, maxTries)}/${maxTries}`;
     if (els.hudDuo) {
       if (mode === "duo") {
@@ -164,15 +426,18 @@
 
   function buildGrid() {
     if (!els.grid) return;
+    const len = activeWordLen();
     els.grid.style.setProperty("--rows", String(maxTries));
+    els.grid.style.setProperty("--cols", String(len));
     els.grid.innerHTML = "";
     board = [];
     for (let r = 0; r < maxTries; r++) {
       const rowEl = document.createElement("div");
       rowEl.className = "lingo-row";
+      rowEl.style.setProperty("--cols", String(len));
       rowEl.setAttribute("role", "row");
       const cells = [];
-      for (let c = 0; c < WORD_LEN; c++) {
+      for (let c = 0; c < len; c++) {
         const cell = document.createElement("div");
         cell.className = "lingo-cell";
         cell.setAttribute("role", "gridcell");
@@ -229,7 +494,8 @@
   }
 
   function syncCurrentRow() {
-    for (let c = 0; c < WORD_LEN; c++) {
+    const len = activeWordLen();
+    for (let c = 0; c < len; c++) {
       paintCell(row, c, currentGuess[c] || "", null);
     }
   }
@@ -241,7 +507,8 @@
   }
 
   function startRound(optSecret) {
-    secret = optSecret || pickSecret();
+    const len = activeWordLen();
+    secret = optSecret || pickSecret(len);
     row = 0;
     col = 0;
     currentGuess = "";
@@ -259,24 +526,39 @@
     if (mode === "duo") {
       setStatus(isHost ? "Jij bent host — raad het woord!" : "Duo — raad hetzelfde woord!");
     } else {
-      setStatus("Typ een Nederlands woord van 5 letters");
+      setStatus(`Typ een Nederlands woord van ${len} letters`);
     }
   }
 
-  function showResult(won) {
+  function showResult(won, earnedPoints) {
     finished = true;
     locked = true;
     if (!els.resultOverlay) return;
     els.resultTitle.textContent = won ? "Gewonnen!" : "Helaas…";
-    els.resultDetail.textContent = won
-      ? `Het woord was ${secret}. Opgelost in ${row + 1} ${row === 0 ? "poging" : "pogingen"}.`
-      : `Het woord was ${secret}. Volgende keer beter!`;
+    if (won) {
+      const pts = earnedPoints || 0;
+      const nextHint =
+        mode === "solo"
+          ? wordLen >= MAX_LEN
+            ? " Je blijft op 8 letters."
+            : ` Volgende ronde: ${wordLen} letters.`
+          : "";
+      els.resultDetail.textContent = `Het woord was ${secret}. Opgelost in ${row + 1} ${
+        row === 0 ? "poging" : "pogingen"
+      }. +${pts} punten.${nextHint}`;
+    } else {
+      const retryHint =
+        mode === "solo" ? ` Probeer opnieuw met ${wordLen} letters.` : "";
+      els.resultDetail.textContent = `Het woord was ${secret}. Volgende keer beter!${retryHint}`;
+    }
     els.resultOverlay.hidden = false;
     els.resultOverlay.removeAttribute("hidden");
     if (els.btnPlayNext) {
       els.btnPlayNext.hidden = false;
       els.btnPlayNext.removeAttribute("hidden");
     }
+    updateHud();
+    updatePlayerBadges();
   }
 
   function hideResult() {
@@ -285,20 +567,42 @@
     els.resultOverlay.setAttribute("hidden", "");
   }
 
+  function onWin() {
+    const attemptsUsed = row + 1;
+    const len = secret.length;
+    const pts = pointsForWin(len, attemptsUsed);
+    if (mode === "solo") {
+      scoreTotal += pts;
+      roundsWon += 1;
+      wordLen = Math.min(MAX_LEN, wordLen + 1);
+      saveProgress();
+    }
+    showResult(true, pts);
+  }
+
+  function onLose() {
+    if (mode === "solo") {
+      // Score unchanged; stay at same length
+      saveProgress();
+    }
+    showResult(false, 0);
+  }
+
   function submitGuess() {
     if (locked || finished) return;
-    if (currentGuess.length !== WORD_LEN) {
-      setStatus("Vul 5 letters in");
+    const len = activeWordLen();
+    if (currentGuess.length !== len) {
+      setStatus(`Vul ${len} letters in`);
       return;
     }
     const guess = currentGuess;
-    if (!wordSet().has(guess)) {
+    if (!wordSet(len).has(guess)) {
       setStatus("Onbekend woord — probeer een ander");
       return;
     }
 
     const states = scoreGuess(guess, secret);
-    for (let c = 0; c < WORD_LEN; c++) {
+    for (let c = 0; c < len; c++) {
       paintCell(row, c, guess[c], states[c]);
       upgradeKey(guess[c], states[c]);
     }
@@ -310,13 +614,13 @@
 
     const won = states.every((s) => s === "correct");
     if (won) {
-      showResult(true);
+      onWin();
       if (mode === "duo" && duo) duo.send({ type: "result", won: true, secret });
       return;
     }
 
     if (row >= maxTries - 1) {
-      showResult(false);
+      onLose();
       if (mode === "duo" && duo) duo.send({ type: "result", won: false, secret });
       return;
     }
@@ -330,6 +634,7 @@
 
   function handleKey(key) {
     if (locked || finished) return;
+    const len = activeWordLen();
     if (key === "ENTER") {
       submitGuess();
       return;
@@ -342,7 +647,7 @@
       }
       return;
     }
-    if (/^[A-Z]$/.test(key) && col < WORD_LEN) {
+    if (/^[A-Z]$/.test(key) && col < len) {
       currentGuess += key;
       col++;
       syncCurrentRow();
@@ -353,6 +658,14 @@
   function onPhysicalKey(e) {
     if (!screens.play || !screens.play.classList.contains("active")) return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
+    // Don't steal keys while typing in auth / duo join fields
+    const t = e.target;
+    if (
+      t &&
+      (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || /** @type {HTMLElement} */ (t).isContentEditable)
+    ) {
+      return;
+    }
     const k = e.key;
     if (k === "Enter") {
       e.preventDefault();
@@ -374,13 +687,21 @@
     }
     duoReady = false;
     mode = "solo";
+    // Reload solo length from saved progress (duo may have used fixed 5)
+    const progress = loadProgress();
+    if (progress) {
+      wordLen = progress.wordLength;
+      scoreTotal = progress.scoreTotal;
+      roundsWon = progress.roundsWon;
+    }
+    updatePlayerBadges();
     showScreen("start");
   }
 
   function nextWord() {
     round++;
     if (mode === "duo" && duo && isHost) {
-      const next = pickSecret();
+      const next = pickSecret(DUO_WORD_LEN);
       duo.send({ type: "new-round", secret: next, round, maxTries });
       startRound(next);
     } else if (mode === "duo" && !isHost) {
@@ -392,9 +713,16 @@
   }
 
   function startSolo() {
+    if (!requirePlayer()) return;
     mode = "solo";
     round = 1;
     maxTries = settings.maxTries;
+    const progress = loadProgress();
+    if (progress) {
+      wordLen = progress.wordLength;
+      scoreTotal = progress.scoreTotal;
+      roundsWon = progress.roundsWon;
+    }
     buildKeyboard();
     showScreen("play");
     startRound();
@@ -411,7 +739,7 @@
     duo.onConnected = () => {
       duoReady = true;
       if (isHost) {
-        const s = pickSecret();
+        const s = pickSecret(DUO_WORD_LEN);
         duo.send({ type: "start", secret: s, round: 1, maxTries });
         round = 1;
         maxTries = settings.maxTries;
@@ -433,7 +761,7 @@
         showScreen("play");
         startRound(data.secret);
       } else if (data.type === "guess" && !isHost) {
-        // optional: could show opponent progress; keep simple
+        // optional: opponent progress
       } else if (data.type === "result") {
         // peer finished — local game may still continue
       }
@@ -442,6 +770,7 @@
   }
 
   async function hostRoom() {
+    if (!requirePlayer()) return;
     if (els.duoJoinError) {
       els.duoJoinError.hidden = true;
     }
@@ -466,6 +795,7 @@
   }
 
   async function joinRoom() {
+    if (!requirePlayer()) return;
     const code = (els.duoJoinCode && els.duoJoinCode.value) || "";
     if (els.duoJoinError) {
       els.duoJoinError.hidden = true;
@@ -492,6 +822,7 @@
   // ——— Bind UI ———
   document.getElementById("btn-solo")?.addEventListener("click", () => startSolo());
   document.getElementById("btn-duo")?.addEventListener("click", () => {
+    if (!requirePlayer()) return;
     showScreen("duo");
     els.duoHostBox.hidden = true;
     els.duoHostBox.setAttribute("hidden", "");
@@ -542,8 +873,36 @@
   document.getElementById("btn-result-next")?.addEventListener("click", () => nextWord());
   document.getElementById("btn-result-home")?.addEventListener("click", () => goHome());
 
+  document.getElementById("btn-switch-player")?.addEventListener("click", () => {
+    if (currentPlayer) saveProgress();
+    showAuthOverlay(currentPlayer ? "switch" : "boot");
+  });
+  document.getElementById("btn-auth-ok")?.addEventListener("click", () => {
+    submitAuth().catch(() => setAuthError("Inloggen mislukt. Probeer opnieuw."));
+  });
+  document.getElementById("btn-auth-cancel")?.addEventListener("click", () => {
+    if (authMode === "switch" && currentPlayer) hideAuthOverlay();
+  });
+  document.getElementById("auth-pass")?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      submitAuth().catch(() => setAuthError("Inloggen mislukt. Probeer opnieuw."));
+    }
+  });
+
   window.addEventListener("keydown", onPhysicalKey);
 
-  // Init keyboard once for DOM readiness
   buildKeyboard();
+  showScreen("start");
+
+  // Auto-login laatste speler, anders registratie vragen
+  const bootStore = loadPlayersStore();
+  if (bootStore.lastPlayer && bootStore.accounts[bootStore.lastPlayer]) {
+    applyPlayerSession(bootStore.lastPlayer);
+  } else if (Object.keys(bootStore.accounts).length === 0) {
+    showAuthOverlay("boot");
+  } else if (bootStore.lastPlayer) {
+    showAuthOverlay("boot");
+  } else {
+    showAuthOverlay("switch");
+  }
 })();

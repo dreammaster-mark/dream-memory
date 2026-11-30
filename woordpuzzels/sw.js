@@ -1,5 +1,5 @@
 /* DRE@M Woordpuzzels service worker — app shell + assets offline */
-const CACHE_VERSION = "woordpuzzels-v1-2026002";
+const CACHE_VERSION = "woordpuzzels-v1-2026003";
 const SHELL = [
   "./",
   "./index.html",
@@ -9,6 +9,7 @@ const SHELL = [
   "./pwa.js",
   "./manifest.webmanifest",
   "./version.json",
+  "./words/nl-words.js",
   "./words/nl-5.js",
   "./dream-solutions-logo.png",
   "./assets/dream-solutions-logo.png",
@@ -57,7 +58,8 @@ function isShellScriptOrPage(url) {
     p.endsWith("/multiplayer.js") ||
     p.endsWith("/sw.js") ||
     p.endsWith("/styles.css") ||
-    p.endsWith("/nl-5.js")
+    p.endsWith("/nl-5.js") ||
+    p.endsWith("/nl-words.js")
   );
 }
 

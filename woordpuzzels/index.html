@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="theme-color" content="#0a2744" />
-  <meta name="description" content="Woordpuzzels van DRE@M Solutions — Lingo met 5-letter woorden. Alleen of met twee via internet. Installeerbaar en offline speelbaar." />
+  <meta name="description" content="Woordpuzzels van DRE@M Solutions — Lingo vanaf 3 letters, langer bij goed raden. Score blijft bewaard. Alleen of met twee via internet." />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -15,7 +15,7 @@
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://dreammaster-mark.github.io/dream-memory/woordpuzzels/" />
   <meta property="og:title" content="Woordpuzzels — DRE@M Solutions" />
-  <meta property="og:description" content="Lingo-achtige woordpuzzels: raad het Nederlandse 5-letterwoord. Alleen of met twee via internet." />
+  <meta property="og:description" content="Lingo-achtige woordpuzzels: start bij 3 letters, langer bij goed raden. Score blijft bewaard. Alleen of met twee." />
   <meta property="og:image" content="dream-solutions-logo.png" />
   <meta property="og:image:alt" content="Logo DRE@M Solutions" />
   <meta property="og:locale" content="nl_BE" />
@@ -24,7 +24,7 @@
   <!-- Twitter Card -->
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="Woordpuzzels — DRE@M Solutions" />
-  <meta name="twitter:description" content="Lingo-achtige woordpuzzels: raad het Nederlandse 5-letterwoord. Alleen of met twee via internet." />
+  <meta name="twitter:description" content="Lingo-achtige woordpuzzels: start bij 3 letters, langer bij goed raden. Score blijft bewaard." />
   <meta name="twitter:image" content="dream-solutions-logo.png" />
 
   <link rel="manifest" href="manifest.webmanifest" />
@@ -47,8 +47,31 @@
     </div>
   </aside>
 
+  <!-- AUTH -->
+  <div id="auth-overlay" class="auth-overlay" hidden>
+    <div class="auth-panel">
+      <h2 id="auth-title">Welkom</h2>
+      <p id="auth-lead" class="panel-text">Kies een naam (max. 10 tekens) en een wachtwoord.</p>
+      <label class="field">
+        <span>Naam</span>
+        <input id="auth-name" class="text-input auth-text" type="text" maxlength="10" autocomplete="username" />
+      </label>
+      <label class="field">
+        <span>Wachtwoord</span>
+        <input id="auth-pass" class="text-input auth-text" type="password" maxlength="64" autocomplete="current-password" />
+      </label>
+      <p id="auth-error" class="auth-error" hidden></p>
+      <div class="cta-row">
+        <button type="button" id="btn-auth-ok" class="btn btn-primary">Bevestigen</button>
+        <button type="button" id="btn-auth-cancel" class="btn btn-ghost" hidden>Annuleren</button>
+      </div>
+    </div>
+  </div>
+
   <!-- START -->
   <section id="screen-start" class="screen screen-start active" aria-label="Startscherm">
+    <p id="player-badge-start" class="player-badge" hidden></p>
+    <p id="start-score" class="start-score" hidden></p>
     <div class="hero">
       <img
         class="hero-logo"
@@ -59,7 +82,7 @@
       />
       <h1 class="brand">DRE@M Solutions</h1>
       <p class="tagline">Woordpuzzels</p>
-      <p class="hero-lead">Raad het Nederlandse 5-letterwoord. Speel alleen of met twee via internet.</p>
+      <p class="hero-lead">Start bij 3 letters; langer bij goed raden. Je score blijft bewaard. Speel alleen of met twee via internet.</p>
       <div id="start-update-card" class="start-update-card" hidden>
         <p class="start-update-title">Update beschikbaar</p>
         <p id="start-update-detail" class="start-update-detail"></p>
@@ -83,6 +106,14 @@
         <button type="button" id="btn-settings" class="btn btn-ghost">Instellingen</button>
         <button type="button" id="btn-stop-start" class="btn btn-ghost">Stoppen</button>
       </div>
+      <div class="start-footer">
+        <button type="button" id="btn-switch-player" class="btn btn-ghost btn-compact">
+          Andere speler
+        </button>
+        <a class="btn btn-ghost btn-compact" href="../" style="text-decoration:none;display:inline-flex;align-items:center;justify-content:center">
+          Memory
+        </a>
+      </div>
     </div>
   </section>
 
@@ -90,7 +121,7 @@
   <section id="screen-duo" class="screen" aria-label="Duo-modus" hidden>
     <div class="panel">
       <h2>Met twee</h2>
-      <p class="panel-text">Maak een kamer of join met een korte code. Internet vereist (PeerJS).</p>
+      <p class="panel-text">Maak een kamer of join met een korte code. Internet vereist (PeerJS). Duo speelt met vaste 5-letterwoorden.</p>
       <div class="cta-row">
         <button type="button" id="btn-host" class="btn btn-primary">Kamer maken</button>
         <button type="button" id="btn-join-show" class="btn btn-ghost">Joinen</button>
@@ -127,7 +158,7 @@
       </label>
       <div class="field">
         <span>App-versie</span>
-        <p id="app-version-label" class="version-label">Versie 2026002</p>
+        <p id="app-version-label" class="version-label">Versie 2026003</p>
         <button type="button" id="btn-check-update" class="btn btn-ghost btn-compact">
           Controleren op update
         </button>
@@ -163,8 +194,16 @@
       </div>
       <div class="hud-stats">
         <div class="stat">
-          <span class="stat-label">Ronde</span>
-          <span id="hud-round" class="stat-value">1</span>
+          <span class="stat-label">Speler</span>
+          <span id="hud-player" class="stat-value">—</span>
+        </div>
+        <div class="stat">
+          <span class="stat-label">Score</span>
+          <span id="hud-score" class="stat-value">0</span>
+        </div>
+        <div class="stat">
+          <span class="stat-label">Lengte</span>
+          <span id="hud-length" class="stat-value">3</span>
         </div>
         <div class="stat">
           <span class="stat-label">Poging</span>
@@ -200,7 +239,7 @@
   </div>
 
   <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
-  <script src="words/nl-5.js"></script>
+  <script src="words/nl-words.js"></script>
   <script src="multiplayer.js"></script>
   <script src="game.js"></script>
   <script src="pwa.js"></script>
