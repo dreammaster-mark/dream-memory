@@ -761,6 +761,16 @@
     showResult(false, 0);
   }
 
+  function guessIsBanned(word) {
+    if (typeof window.isBannedGuess === "function") {
+      return window.isBannedGuess(word);
+    }
+    const w = normalizeWord(word, word.length);
+    if (w.length >= 1 && /^[IVXLCDM]+$/.test(w)) return true;
+    if (window.NL_BANNED instanceof Set && window.NL_BANNED.has(w)) return true;
+    return false;
+  }
+
   function submitGuess() {
     if (locked || finished) return;
     const len = activeWordLen();
@@ -770,6 +780,15 @@
       return;
     }
     const guess = chars.join("");
+
+    // Names, abbreviations and Roman numerals: reject without consuming an attempt
+    if (guessIsBanned(guess)) {
+      const msg =
+        (typeof window.bannedGuessMessage === "function" && window.bannedGuessMessage()) ||
+        "Namen, afkortingen en Romeinse cijfers zijn niet toegestaan";
+      setStatus(msg);
+      return;
+    }
 
     const states = scoreGuess(guess, secret);
     for (let c = 0; c < len; c++) {
