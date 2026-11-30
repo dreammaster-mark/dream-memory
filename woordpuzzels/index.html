@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0a2744" />
+  <meta name="description" content="Woordpuzzels van DRE@M Solutions — Lingo met 5-letter woorden. Alleen of met twee via internet. Installeerbaar en offline speelbaar." />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Woordpuzzels" />
+  <title>Woordpuzzels — DRE@M Solutions</title>
+
+  <!-- Open Graph -->
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://dreammaster-mark.github.io/dream-memory/woordpuzzels/" />
+  <meta property="og:title" content="Woordpuzzels — DRE@M Solutions" />
+  <meta property="og:description" content="Lingo-achtige woordpuzzels: raad het Nederlandse 5-letterwoord. Alleen of met twee via internet." />
+  <meta property="og:image" content="dream-solutions-logo.png" />
+  <meta property="og:image:alt" content="Logo DRE@M Solutions" />
+  <meta property="og:locale" content="nl_BE" />
+  <meta property="og:site_name" content="DRE@M Solutions" />
+
+  <!-- Twitter Card -->
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Woordpuzzels — DRE@M Solutions" />
+  <meta name="twitter:description" content="Lingo-achtige woordpuzzels: raad het Nederlandse 5-letterwoord. Alleen of met twee via internet." />
+  <meta name="twitter:image" content="dream-solutions-logo.png" />
+
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="assets/apple-touch-icon.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;600;700;800&family=Sora:wght@400;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+  <link rel="icon" type="image/png" href="assets/icon-192.png" />
+</head>
+<body>
+  <div class="bg-atmosphere" aria-hidden="true"></div>
+
+  <aside id="install-banner" class="install-banner" hidden>
+    <p class="install-title">Toevoegen aan startscherm</p>
+    <p id="install-hint" class="install-hint" hidden></p>
+    <div class="install-actions">
+      <button type="button" id="btn-install" class="btn btn-primary btn-compact" hidden>Installeren</button>
+      <button type="button" id="btn-install-dismiss" class="btn btn-ghost btn-compact">Later</button>
+    </div>
+  </aside>
+
+  <!-- START -->
+  <section id="screen-start" class="screen screen-start active" aria-label="Startscherm">
+    <div class="hero">
+      <img
+        class="hero-logo"
+        src="assets/dream-solutions-logo.png"
+        alt="DRE@M Solutions"
+        width="180"
+        height="186"
+      />
+      <h1 class="brand">DRE@M Solutions</h1>
+      <p class="tagline">Woordpuzzels</p>
+      <p class="hero-lead">Raad het Nederlandse 5-letterwoord. Speel alleen of met twee via internet.</p>
+      <div id="start-update-card" class="start-update-card" hidden>
+        <p class="start-update-title">Update beschikbaar</p>
+        <p id="start-update-detail" class="start-update-detail"></p>
+        <button type="button" id="btn-start-update" class="btn btn-primary btn-compact">
+          Nu updaten
+        </button>
+      </div>
+      <p id="start-uptodate" class="start-uptodate" hidden>Spel up to date</p>
+      <div id="start-install-card" class="start-install-card" hidden>
+        <p class="start-install-title">Toevoegen aan startscherm</p>
+        <p id="start-install-hint" class="start-install-hint">
+          Installeer Woordpuzzels op je gsm, tablet of pc om offline te spelen.
+        </p>
+        <button type="button" id="btn-start-install" class="btn btn-primary btn-compact">
+          Installeren
+        </button>
+      </div>
+      <div class="cta-row">
+        <button type="button" id="btn-solo" class="btn btn-primary">Alleen spelen</button>
+        <button type="button" id="btn-duo" class="btn btn-ghost">Met twee (internet)</button>
+        <button type="button" id="btn-settings" class="btn btn-ghost">Instellingen</button>
+        <button type="button" id="btn-stop-start" class="btn btn-ghost">Stoppen</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- DUO LOBBY -->
+  <section id="screen-duo" class="screen" aria-label="Duo-modus" hidden>
+    <div class="panel">
+      <h2>Met twee</h2>
+      <p class="panel-text">Maak een kamer of join met een korte code. Internet vereist (PeerJS).</p>
+      <div class="cta-row">
+        <button type="button" id="btn-host" class="btn btn-primary">Kamer maken</button>
+        <button type="button" id="btn-join-show" class="btn btn-ghost">Joinen</button>
+      </div>
+      <div id="duo-host-box" class="duo-box" hidden>
+        <p class="field-note">Deel deze code met je tegenstander:</p>
+        <p id="duo-room-code" class="room-code" aria-live="polite">····</p>
+        <p id="duo-host-status" class="field-note">Wachten op speler…</p>
+      </div>
+      <div id="duo-join-box" class="duo-box" hidden>
+        <label class="field">
+          <span>Kamercode</span>
+          <input id="duo-join-code" class="text-input" type="text" maxlength="6" autocomplete="off" spellcheck="false" placeholder="bijv. A3K9" />
+        </label>
+        <p id="duo-join-error" class="auth-error" hidden></p>
+        <button type="button" id="btn-join" class="btn btn-primary">Verbinden</button>
+      </div>
+      <div class="cta-row" style="margin-top:1rem">
+        <button type="button" id="btn-duo-back" class="btn btn-ghost">Terug</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- SETTINGS -->
+  <section id="screen-settings" class="screen" aria-label="Instellingen" hidden>
+    <div class="panel">
+      <h2>Instellingen</h2>
+      <label class="field">
+        <span>Maximum pogingen</span>
+        <div class="range-row">
+          <input type="range" id="setting-max-tries" min="5" max="8" step="1" value="6" />
+          <output id="out-max-tries" for="setting-max-tries">6</output>
+        </div>
+      </label>
+      <div class="field">
+        <span>App-versie</span>
+        <p id="app-version-label" class="version-label">Versie 2026001</p>
+        <button type="button" id="btn-check-update" class="btn btn-ghost btn-compact">
+          Controleren op update
+        </button>
+        <p id="update-status" class="field-note" aria-live="polite"></p>
+      </div>
+      <div class="cta-row">
+        <button type="button" id="btn-settings-save" class="btn btn-primary">Opslaan</button>
+        <button type="button" id="btn-settings-back" class="btn btn-ghost">Terug</button>
+        <button type="button" id="btn-stop-settings" class="btn btn-ghost">Stoppen</button>
+      </div>
+    </div>
+  </section>
+
+  <div id="stop-overlay" class="stop-overlay" hidden>
+    <div class="stop-panel">
+      <h2>Spel stoppen</h2>
+      <p id="stop-message" class="panel-text">
+        Sluit dit venster of deze tab om Woordpuzzels volledig te verlaten.
+      </p>
+      <div class="cta-row">
+        <button type="button" id="btn-stop-close" class="btn btn-primary">Venster sluiten</button>
+        <button type="button" id="btn-stop-dismiss" class="btn btn-ghost">Terug</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- PLAY -->
+  <section id="screen-play" class="screen screen-play" aria-label="Speelscherm" hidden>
+    <header class="hud">
+      <div class="hud-brand">
+        <img src="assets/dream-solutions-logo.png" alt="" width="36" height="37" />
+        <span>Woordpuzzels</span>
+      </div>
+      <div class="hud-stats">
+        <div class="stat">
+          <span class="stat-label">Ronde</span>
+          <span id="hud-round" class="stat-value">1</span>
+        </div>
+        <div class="stat">
+          <span class="stat-label">Poging</span>
+          <span id="hud-try" class="stat-value">1/6</span>
+        </div>
+        <div class="stat" id="hud-duo-stat" hidden>
+          <span class="stat-label">Modus</span>
+          <span id="hud-mode" class="stat-value">Duo</span>
+        </div>
+      </div>
+    </header>
+
+    <p id="play-status" class="play-status" aria-live="polite"></p>
+    <div id="grid" class="lingo-grid" role="grid" aria-label="Woordraster"></div>
+    <div id="keyboard" class="keyboard" aria-label="Toetsenbord"></div>
+
+    <div class="play-actions">
+      <button type="button" id="btn-play-home" class="btn btn-ghost btn-compact">Menu</button>
+      <button type="button" id="btn-play-next" class="btn btn-primary btn-compact" hidden>Volgend woord</button>
+    </div>
+  </section>
+
+  <!-- RESULT OVERLAY -->
+  <div id="result-overlay" class="auth-overlay" hidden>
+    <div class="auth-panel">
+      <h2 id="result-title">Gewonnen!</h2>
+      <p id="result-detail" class="panel-text"></p>
+      <div class="cta-row">
+        <button type="button" id="btn-result-next" class="btn btn-primary">Volgend woord</button>
+        <button type="button" id="btn-result-home" class="btn btn-ghost">Menu</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <script src="words/nl-5.js"></script>
+  <script src="multiplayer.js"></script>
+  <script src="game.js"></script>
+  <script src="pwa.js"></script>
+</body>
+</html>

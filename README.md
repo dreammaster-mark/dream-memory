@@ -1,5 +1,7 @@
 # Memory — DRE@M Solutions
 
+Ook beschikbaar: **[Woordpuzzels](https://dreammaster-mark.github.io/dream-memory/woordpuzzels/)** (Lingo PWA in submap `/woordpuzzels/`).
+
 PWA memory-webapp (HTML/CSS/JS). Live: https://dreammaster-mark.github.io/dream-memory/
 
 Versie **2026.0011** — Open Graph / Twitter Card preview voor delen (logo op Pages-root).
