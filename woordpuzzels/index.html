@@ -113,9 +113,11 @@
           Installeren
         </button>
       </div>
+      <p id="wordlist-banner" class="wordlist-banner" hidden aria-live="polite"></p>
       <div class="cta-row">
         <button type="button" id="btn-solo" class="btn btn-primary">Alleen spelen</button>
         <button type="button" id="btn-duo" class="btn btn-ghost">Met twee (internet)</button>
+        <button type="button" id="btn-wordlist" class="btn btn-ghost btn-wordlist">Woordenlijst</button>
         <button type="button" id="btn-settings" class="btn btn-ghost">Instellingen</button>
         <button type="button" id="btn-stop-start" class="btn btn-ghost">Stoppen</button>
       </div>
@@ -158,6 +160,20 @@
     </div>
   </section>
 
+  <!-- WORD LIST EDITOR -->
+  <div id="screen-wordlist" class="wordlist-overlay" hidden>
+    <div class="wordlist-panel">
+      <h2 id="wordlist-title">Woordenlijst</h2>
+      <p class="wordlist-hint">Rood = weglaten bij opslaan</p>
+      <div id="wordlist-grid" class="wordlist-grid" role="list"></div>
+      <p id="wordlist-status" class="field-note wordlist-status" aria-live="polite"></p>
+      <div class="cta-row">
+        <button type="button" id="btn-wordlist-save" class="btn btn-primary">Opslaan</button>
+        <button type="button" id="btn-wordlist-back" class="btn btn-ghost">Terug</button>
+      </div>
+    </div>
+  </div>
+
   <!-- SETTINGS -->
   <section id="screen-settings" class="screen" aria-label="Instellingen" hidden>
     <div class="panel">
@@ -171,7 +187,7 @@
       </label>
       <div class="field">
         <span>App-versie</span>
-        <p id="app-version-label" class="version-label">Versie 2026007</p>
+        <p id="app-version-label" class="version-label">Versie 2026008</p>
         <button type="button" id="btn-check-update" class="btn btn-ghost btn-compact">
           Controleren op update
         </button>

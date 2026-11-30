@@ -3,6 +3,7 @@
 
   const SETTINGS_KEY = "woordpuzzels-settings-v1";
   const PLAYERS_KEY = "woordpuzzels-players-v1";
+  const CUSTOM_WORDS_KEY = "woordpuzzels-custom-words-v1";
   const NAME_MAX = 10;
   const MIN_LEN = 2;
   const MAX_LEN = 8;
@@ -42,6 +43,14 @@
     startScores: document.getElementById("start-scores"),
     lengthChips: document.getElementById("length-chips"),
     hudLengthMode: document.getElementById("hud-length-mode"),
+    btnWordlist: document.getElementById("btn-wordlist"),
+    screenWordlist: document.getElementById("screen-wordlist"),
+    wordlistTitle: document.getElementById("wordlist-title"),
+    wordlistGrid: document.getElementById("wordlist-grid"),
+    wordlistStatus: document.getElementById("wordlist-status"),
+    wordlistBanner: document.getElementById("wordlist-banner"),
+    btnWordlistSave: document.getElementById("btn-wordlist-save"),
+    btnWordlistBack: document.getElementById("btn-wordlist-back"),
   };
 
   /** @type {{ maxTries: number }} */
@@ -72,6 +81,12 @@
   let currentPlayer = null;
   /** @type {"boot" | "switch"} */
   let authMode = "boot";
+  /** Word-list editor mode on start screen */
+  let wordlistEditMode = false;
+  /** @type {number | null} */
+  let wordlistEditLen = null;
+  /** @type {Set<string>} */
+  let wordlistExcluded = new Set();
 
   /** @type {InstanceType<typeof window.WoordDuo.DuoSession> | null} */
   let duo = null;
@@ -441,12 +456,189 @@
     return playWordLen;
   }
 
-  function wordList(len) {
+  function customWordsStorageKey() {
+    if (currentPlayer) return `${CUSTOM_WORDS_KEY}:${currentPlayer}`;
+    return CUSTOM_WORDS_KEY;
+  }
+
+  function loadAllCustomWords() {
+    try {
+      const raw = localStorage.getItem(customWordsStorageKey());
+      if (!raw) return {};
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === "object" ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+
+  function saveAllCustomWords(store) {
+    try {
+      localStorage.setItem(customWordsStorageKey(), JSON.stringify(store));
+    } catch {
+      /* ignore */
+    }
+  }
+
+  function normalizeWordList(words, len) {
+    const n = Number(len);
+    const seen = new Set();
+    const out = [];
+    if (!Array.isArray(words)) return out;
+    for (const item of words) {
+      const w = String(item || "")
+        .trim()
+        .toUpperCase();
+      if (w.length !== n) continue;
+      if (seen.has(w)) continue;
+      seen.add(w);
+      out.push(w);
+    }
+    return out;
+  }
+
+  function loadCustomWords(len) {
+    const store = loadAllCustomWords();
+    const key = String(len);
+    if (!Object.prototype.hasOwnProperty.call(store, key)) return null;
+    const list = normalizeWordList(store[key], len);
+    return list.length ? list : null;
+  }
+
+  function saveCustomWords(len, words) {
+    const store = loadAllCustomWords();
+    store[String(len)] = normalizeWordList(words, len);
+    saveAllCustomWords(store);
+  }
+
+  function defaultWordList(len) {
     const n = len || activeWordLen();
     const map = window.NL_WORDS;
     if (map && Array.isArray(map[n]) && map[n].length) return map[n];
     if (n === 5 && Array.isArray(window.NL5_WORDS)) return window.NL5_WORDS;
     return [];
+  }
+
+  function wordList(len) {
+    const n = len || activeWordLen();
+    const custom = loadCustomWords(n);
+    if (custom && custom.length) return custom;
+    return defaultWordList(n);
+  }
+
+  function editorSourceWords(len) {
+    const custom = loadCustomWords(len);
+    if (custom && custom.length) return custom.slice().sort((a, b) => a.localeCompare(b, "nl"));
+    return defaultWordList(len)
+      .slice()
+      .sort((a, b) => a.localeCompare(b, "nl"));
+  }
+
+  function syncWordlistButton() {
+    if (!els.btnWordlist) return;
+    els.btnWordlist.classList.toggle("is-active", wordlistEditMode);
+    els.btnWordlist.setAttribute("aria-pressed", wordlistEditMode ? "true" : "false");
+  }
+
+  function setWordlistStatus(msg, isError) {
+    if (!els.wordlistStatus) return;
+    els.wordlistStatus.textContent = msg || "";
+    els.wordlistStatus.classList.toggle("is-error", !!isError);
+  }
+
+  function setWordlistBanner(msg, isError) {
+    if (!els.wordlistBanner) return;
+    if (!msg) {
+      els.wordlistBanner.textContent = "";
+      els.wordlistBanner.hidden = true;
+      els.wordlistBanner.setAttribute("hidden", "");
+      els.wordlistBanner.classList.remove("is-error");
+      return;
+    }
+    els.wordlistBanner.textContent = msg;
+    els.wordlistBanner.classList.toggle("is-error", !!isError);
+    els.wordlistBanner.hidden = false;
+    els.wordlistBanner.removeAttribute("hidden");
+  }
+
+  function closeWordlistOverlay() {
+    if (!els.screenWordlist) return;
+    els.screenWordlist.hidden = true;
+    els.screenWordlist.setAttribute("hidden", "");
+    wordlistEditLen = null;
+    wordlistExcluded = new Set();
+    if (els.wordlistGrid) els.wordlistGrid.innerHTML = "";
+    setWordlistStatus("");
+  }
+
+  function openWordlistEditor(len) {
+    const n = clampLen(len);
+    wordlistEditLen = n;
+    wordlistExcluded = new Set();
+    setWordlistBanner("");
+    if (els.wordlistTitle) {
+      els.wordlistTitle.textContent = `Woordenlijst — ${n} letters`;
+    }
+    setWordlistStatus("");
+    const words = editorSourceWords(n);
+    const grid = els.wordlistGrid;
+    if (grid) {
+      grid.innerHTML = "";
+      const frag = document.createDocumentFragment();
+      for (const w of words) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "word-chip";
+        btn.textContent = w;
+        btn.dataset.word = w;
+        btn.setAttribute("role", "listitem");
+        frag.appendChild(btn);
+      }
+      grid.appendChild(frag);
+    }
+    if (els.screenWordlist) {
+      els.screenWordlist.hidden = false;
+      els.screenWordlist.removeAttribute("hidden");
+    }
+  }
+
+  function toggleWordlistEditMode() {
+    if (!requirePlayer()) return;
+    wordlistEditMode = !wordlistEditMode;
+    syncWordlistButton();
+    if (!wordlistEditMode) {
+      closeWordlistOverlay();
+      setWordlistBanner("");
+    } else {
+      setWordlistStatus("");
+      setWordlistBanner("Kies 2–8 letters om de woordenlijst te bewerken");
+    }
+  }
+
+  function saveWordlistEditor() {
+    if (wordlistEditLen == null) return;
+    const n = wordlistEditLen;
+    const kept = [];
+    const chips = els.wordlistGrid
+      ? els.wordlistGrid.querySelectorAll(".word-chip")
+      : [];
+    chips.forEach((chip) => {
+      if (!(chip instanceof HTMLElement)) return;
+      if (chip.classList.contains("is-excluded")) return;
+      const w = (chip.dataset.word || chip.textContent || "").trim().toUpperCase();
+      if (w.length === n) kept.push(w);
+    });
+    const unique = normalizeWordList(kept, n);
+    if (!unique.length) {
+      setWordlistStatus("Houd minstens 1 woord over", true);
+      return;
+    }
+    saveCustomWords(n, unique);
+    closeWordlistOverlay();
+    // Prefer: leave Woordenlijst active until toggled off
+    wordlistEditMode = true;
+    syncWordlistButton();
+    setWordlistBanner(`Opgeslagen: ${unique.length} woorden van ${n} letters`);
   }
 
   function wordSet(len) {
@@ -1041,7 +1233,40 @@
     if (!requirePlayer()) return;
     const raw = btn.getAttribute("data-length");
     if (raw == null) return;
+    if (wordlistEditMode) {
+      if (raw === "auto") {
+        setWordlistBanner("Oplopend niet beschikbaar in woordenlijst");
+        return;
+      }
+      openWordlistEditor(parseInt(raw, 10));
+      return;
+    }
     setLengthModeFromUi(raw);
+  });
+
+  els.btnWordlist?.addEventListener("click", () => {
+    toggleWordlistEditMode();
+  });
+
+  els.wordlistGrid?.addEventListener("click", (e) => {
+    const t = e.target;
+    if (!(t instanceof HTMLElement)) return;
+    const chip = t.closest(".word-chip");
+    if (!chip) return;
+    const word = chip.dataset.word || chip.textContent || "";
+    const excluded = chip.classList.toggle("is-excluded");
+    if (excluded) wordlistExcluded.add(word);
+    else wordlistExcluded.delete(word);
+    setWordlistStatus("");
+  });
+
+  els.btnWordlistSave?.addEventListener("click", () => {
+    saveWordlistEditor();
+  });
+
+  els.btnWordlistBack?.addEventListener("click", () => {
+    closeWordlistOverlay();
+    // Keep Woordenlijst active until toggled off
   });
 
   document.getElementById("btn-solo")?.addEventListener("click", () => startSolo());
@@ -1117,6 +1342,7 @@
 
   buildKeyboard();
   syncLengthChips();
+  syncWordlistButton();
   showScreen("start");
 
   // Auto-login laatste speler, anders registratie vragen

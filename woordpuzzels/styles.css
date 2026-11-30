@@ -473,6 +473,119 @@ body {
   box-shadow: 0 6px 16px rgba(198, 40, 40, 0.35);
 }
 
+.wordlist-banner {
+  margin: 0 0 0.75rem;
+  font-size: 0.88rem;
+  color: var(--blue-glow);
+  font-weight: 600;
+}
+
+.wordlist-banner.is-error {
+  color: var(--red-soft);
+}
+
+.btn-wordlist.is-active {
+  color: #fff;
+  background: linear-gradient(135deg, var(--red) 0%, var(--red-bright) 55%, #ff7043 100%);
+  border-color: rgba(255, 160, 140, 0.75);
+  box-shadow: 0 8px 24px rgba(198, 40, 40, 0.4);
+}
+
+.btn-wordlist.is-active:hover {
+  box-shadow: 0 10px 28px rgba(229, 57, 53, 0.5);
+}
+
+.wordlist-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 58;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.25rem;
+  background: rgba(4, 17, 31, 0.82);
+  backdrop-filter: blur(6px);
+}
+
+.wordlist-overlay[hidden] {
+  display: none !important;
+}
+
+.wordlist-panel {
+  width: min(100%, 560px);
+  max-height: min(92vh, 820px);
+  padding: 1.25rem 1.1rem 1.15rem;
+  border-radius: var(--radius);
+  background: var(--panel);
+  border: 1px solid rgba(126, 196, 239, 0.25);
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.wordlist-panel h2 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: 1.35rem;
+  color: var(--ink);
+}
+
+.wordlist-hint {
+  margin: 0;
+  font-size: 0.88rem;
+  color: var(--muted);
+}
+
+.wordlist-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  justify-content: center;
+  align-content: flex-start;
+  max-height: 55vh;
+  overflow: auto;
+  padding: 0.35rem 0.15rem;
+  -webkit-overflow-scrolling: touch;
+}
+
+.word-chip {
+  appearance: none;
+  border: 1.5px solid rgba(126, 196, 239, 0.4);
+  background: rgba(26, 111, 181, 0.28);
+  color: var(--ink);
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 0.78rem;
+  letter-spacing: 0.04em;
+  min-height: 2rem;
+  padding: 0.3rem 0.55rem;
+  border-radius: 8px;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background 0.12s ease, border-color 0.12s ease, transform 0.1s ease;
+}
+
+.word-chip:active {
+  transform: scale(0.96);
+}
+
+.word-chip.is-excluded {
+  background: linear-gradient(135deg, var(--red) 0%, var(--red-bright) 55%, #ff7043 100%);
+  border-color: rgba(255, 160, 140, 0.75);
+  color: #fff;
+}
+
+.wordlist-status {
+  min-height: 1.2em;
+}
+
+.wordlist-status.is-error {
+  color: var(--red-soft);
+  font-weight: 600;
+}
+
 .screen-start {
   position: relative;
 }
