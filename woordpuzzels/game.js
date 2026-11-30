@@ -645,10 +645,6 @@
       return;
     }
     const guess = chars.join("");
-    if (!wordSet(len).has(guess)) {
-      setStatus("Onbekend woord — probeer een ander");
-      return;
-    }
 
     const states = scoreGuess(guess, secret);
     for (let c = 0; c < len; c++) {

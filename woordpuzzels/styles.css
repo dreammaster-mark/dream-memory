@@ -16,7 +16,7 @@
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --tile-correct: #2e9e55;
   --tile-present: #d4a017;
-  --tile-absent: #3a4f63;
+  --tile-absent: #c62828;
 }
 
 *,
@@ -635,8 +635,8 @@ body {
 
 .lingo-cell.absent {
   background: var(--tile-absent);
-  border-color: #4a6075;
-  color: #c5d4e0;
+  border-color: #e53935;
+  color: #fff;
 }
 
 .keyboard {
@@ -697,8 +697,8 @@ body {
 
 .kb-key.absent {
   background: var(--tile-absent);
-  border-color: #4a6075;
-  color: #9bb4c9;
+  border-color: #e53935;
+  color: #fff;
 }
 
 .play-actions {
