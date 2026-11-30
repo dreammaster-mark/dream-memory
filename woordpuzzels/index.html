@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="theme-color" content="#0a2744" />
-  <meta name="description" content="Woordpuzzels van DRE@M Solutions — Lingo vanaf 3 letters, langer bij goed raden. Score blijft bewaard. Alleen of met twee via internet." />
+  <meta name="description" content="Woordpuzzels van DRE@M Solutions — Kies 2–8 letters of oplopend. Scores per lengte. Alleen of met twee via internet." />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -15,7 +15,7 @@
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://dreammaster-mark.github.io/dream-memory/woordpuzzels/" />
   <meta property="og:title" content="Woordpuzzels — DRE@M Solutions" />
-  <meta property="og:description" content="Lingo-achtige woordpuzzels: start bij 3 letters, langer bij goed raden. Score blijft bewaard. Alleen of met twee." />
+  <meta property="og:description" content="Lingo-achtige woordpuzzels: kies 2–8 letters of oplopend. Scores per lengte. Alleen of met twee." />
   <meta property="og:image" content="dream-solutions-logo.png" />
   <meta property="og:image:alt" content="Logo DRE@M Solutions" />
   <meta property="og:locale" content="nl_BE" />
@@ -24,7 +24,7 @@
   <!-- Twitter Card -->
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="Woordpuzzels — DRE@M Solutions" />
-  <meta name="twitter:description" content="Lingo-achtige woordpuzzels: start bij 3 letters, langer bij goed raden. Score blijft bewaard." />
+  <meta name="twitter:description" content="Lingo-achtige woordpuzzels: kies 2–8 letters of oplopend. Scores per lengte." />
   <meta name="twitter:image" content="dream-solutions-logo.png" />
 
   <link rel="manifest" href="manifest.webmanifest" />
@@ -71,7 +71,7 @@
   <!-- START -->
   <section id="screen-start" class="screen screen-start active" aria-label="Startscherm">
     <p id="player-badge-start" class="player-badge" hidden></p>
-    <p id="start-score" class="start-score" hidden></p>
+    <p id="start-scores" class="start-scores" hidden></p>
     <div class="hero">
       <img
         class="hero-logo"
@@ -82,7 +82,20 @@
       />
       <h1 class="brand">DRE@M Solutions</h1>
       <p class="tagline">Woordpuzzels</p>
-      <p class="hero-lead">Start bij 3 letters; langer bij goed raden. Je score blijft bewaard. Speel alleen of met twee via internet.</p>
+      <p class="hero-lead">Kies 2–8 letters of oplopend (langer bij goed raden). Scores per lengte blijven bewaard. Speel alleen of met twee via internet.</p>
+      <div id="length-chooser" class="length-chooser" aria-label="Aantal letters">
+        <p class="length-chooser-label">Aantal letters</p>
+        <div id="length-chips" class="length-chips" role="group">
+          <button type="button" class="length-chip" data-length="2" id="length-chip-2">2</button>
+          <button type="button" class="length-chip" data-length="3" id="length-chip-3">3</button>
+          <button type="button" class="length-chip" data-length="4" id="length-chip-4">4</button>
+          <button type="button" class="length-chip" data-length="5" id="length-chip-5">5</button>
+          <button type="button" class="length-chip" data-length="6" id="length-chip-6">6</button>
+          <button type="button" class="length-chip" data-length="7" id="length-chip-7">7</button>
+          <button type="button" class="length-chip" data-length="8" id="length-chip-8">8</button>
+          <button type="button" class="length-chip" data-length="auto" id="length-chip-auto">Oplopend</button>
+        </div>
+      </div>
       <div id="start-update-card" class="start-update-card" hidden>
         <p class="start-update-title">Update beschikbaar</p>
         <p id="start-update-detail" class="start-update-detail"></p>
@@ -121,7 +134,7 @@
   <section id="screen-duo" class="screen" aria-label="Duo-modus" hidden>
     <div class="panel">
       <h2>Met twee</h2>
-      <p class="panel-text">Maak een kamer of join met een korte code. Internet vereist (PeerJS). Duo speelt met vaste 5-letterwoorden.</p>
+      <p class="panel-text">Maak een kamer of join met een korte code. Internet vereist (PeerJS). Duo gebruikt je gekozen vaste lengte, of 5 letters bij oplopend.</p>
       <div class="cta-row">
         <button type="button" id="btn-host" class="btn btn-primary">Kamer maken</button>
         <button type="button" id="btn-join-show" class="btn btn-ghost">Joinen</button>
@@ -158,7 +171,7 @@
       </label>
       <div class="field">
         <span>App-versie</span>
-        <p id="app-version-label" class="version-label">Versie 2026005</p>
+        <p id="app-version-label" class="version-label">Versie 2026006</p>
         <button type="button" id="btn-check-update" class="btn btn-ghost btn-compact">
           Controleren op update
         </button>
@@ -203,15 +216,19 @@
         </div>
         <div class="stat">
           <span class="stat-label">Lengte</span>
-          <span id="hud-length" class="stat-value">3</span>
+          <span id="hud-length" class="stat-value">2</span>
+        </div>
+        <div class="stat">
+          <span class="stat-label">Modus</span>
+          <span id="hud-length-mode" class="stat-value">Oplopend</span>
         </div>
         <div class="stat">
           <span class="stat-label">Poging</span>
           <span id="hud-try" class="stat-value">1/6</span>
         </div>
         <div class="stat" id="hud-duo-stat" hidden>
-          <span class="stat-label">Modus</span>
-          <span id="hud-mode" class="stat-value">Duo</span>
+          <span class="stat-label">Duo</span>
+          <span id="hud-mode" class="stat-value">Aan</span>
         </div>
       </div>
     </header>

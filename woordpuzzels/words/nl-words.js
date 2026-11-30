@@ -1,10 +1,34 @@
-/** Nederlandse woorden voor Woordpuzzels (Lingo), lengtes 3–8.
+/** Nederlandse woorden voor Woordpuzzels (Lingo), lengtes 2–8.
  * NL_WORDS[n] = common solutions (frequency ∩ OpenTaal, by frequency) + commons
  * NL_GUESSES[n] = allow-list for valid Dutch guesses (all OpenTaal of length n)
  * Generated from OpenTaal wordlist + FrequencyWords nl_50k.
  * Normalize: uppercase, strip accents, Ĳ→IJ, A-Z only.
  */
 window.NL_WORDS = {
+  2: [
+    "IK", "JE", "DE", "IS", "EN", "WE", "IN", "ZE", "TE", "OP",
+    "ER", "ME", "OM", "ZO", "JA", "NU", "GA", "OF", "AL", "UW",
+    "AF", "MR", "OH", "NA", "HE", "IE", "DR", "OK", "PA", "UH",
+    "TV", "MA", "AH", "EH", "LA", "MS", "KM", "ST", "TO", "ED",
+    "VS", "HO", "HA", "IT", "EX", "WC", "AT", "LS", "BO", "AS",
+    "EL", "ON", "JO", "EI", "NO", "GO", "MM", "YO", "UP", "SE",
+    "LE", "AI", "AU", "AM", "ID", "BE", "DC", "CD", "DJ", "RE",
+    "DI", "CM", "SO", "II", "US", "NS", "DO", "HM", "CV", "WO",
+    "JR", "NN", "LI", "MW", "AN", "GE", "ET", "MO", "SS", "TY",
+    "RA", "WU", "LO", "VN", "PC", "OR", "BH", "FU", "SI", "WA",
+    "MN", "IQ", "MG", "CC", "KG", "ES", "MI", "PR", "PO", "BA",
+    "NR", "YU", "DS", "AA", "PI", "CO", "NL", "IP", "LU", "IV",
+    "VI", "UI", "MC", "NE", "VA", "BV", "MP", "SA", "FE", "OS",
+    "VU", "TA", "SU", "KO", "OI", "IZ", "IC", "EU", "KA", "PK",
+    "AD", "MU", "AB", "HU", "TU", "BB", "ZN", "VP", "TR", "CA",
+    "VC", "JI", "EV", "SR", "PM", "YI", "EB", "LP", "PS", "BI",
+    "AR", "DB", "AK", "IJ", "HD", "SM", "KI", "HG", "UK", "OA",
+    "FA", "AP", "FM", "XI", "KU", "JU", "IM", "IA", "WK", "PH",
+    "XU", "EE", "TI", "WI", "IO", "NT", "RI", "NG", "TB", "ML",
+    "MD", "KL", "UV", "YE", "CI", "VR", "EZ", "VW", "NV", "SP",
+    "BR", "PU", "TS", "EK", "DM", "DD", "OT", "GB", "WW", "MV",
+    "BD", "ZI", "UT"
+  ],
   3: [
   "HET", "DAT", "EEN", "VAN", "WAT", "HIJ", "MET", "DIE", "HEB", "ALS",
   "WAS", "BEN", "DIT", "AAN", "DAN", "JIJ", "KAN", "NOG", "HEM", "WEL",
@@ -2279,6 +2303,38 @@ window.NL_WORDS = {
 };
 
 window.NL_GUESSES = {
+  2: [
+    "AA", "AB", "AD", "AF", "AH", "AI", "AK", "AL", "AM", "AN",
+    "AP", "AR", "AS", "AT", "AU", "AX", "AZ", "BA", "BB", "BC",
+    "BD", "BE", "BG", "BH", "BI", "BO", "BQ", "BR", "BS", "BV",
+    "BW", "CA", "CC", "CD", "CG", "CI", "CL", "CM", "CO", "CQ",
+    "CS", "CV", "CX", "DB", "DC", "DD", "DE", "DI", "DJ", "DL",
+    "DM", "DO", "DR", "DS", "DV", "DX", "EA", "EB", "ED", "EE",
+    "EG", "EH", "EI", "EK", "EL", "EN", "EO", "EQ", "ER", "ES",
+    "ET", "EU", "EV", "EX", "EZ", "FA", "FC", "FE", "FM", "FR",
+    "FS", "FU", "GA", "GB", "GE", "GL", "GO", "GS", "HA", "HD",
+    "HE", "HG", "HL", "HM", "HN", "HO", "HP", "HS", "HU", "HZ",
+    "IA", "IC", "ID", "IE", "II", "IJ", "IK", "IM", "IN", "IO",
+    "IP", "IQ", "IR", "IS", "IT", "IV", "IX", "IZ", "JA", "JE",
+    "JI", "JL", "JO", "JR", "JS", "JU", "KA", "KB", "KG", "KI",
+    "KJ", "KK", "KL", "KM", "KO", "KS", "KU", "KW", "KZ", "LA",
+    "LB", "LE", "LG", "LI", "LO", "LP", "LS", "LU", "LV", "LX",
+    "LY", "MA", "MB", "MC", "MD", "ME", "MG", "MH", "MI", "ML",
+    "MM", "MN", "MO", "MP", "MR", "MS", "MU", "MV", "MW", "MX",
+    "NA", "NB", "NE", "NG", "NH", "NK", "NL", "NM", "NN", "NO",
+    "NR", "NS", "NT", "NU", "NV", "NW", "OA", "OF", "OH", "OI",
+    "OK", "OM", "ON", "OP", "OR", "OS", "OT", "OV", "PA", "PC",
+    "PF", "PG", "PH", "PI", "PK", "PM", "PO", "PP", "PR", "PS",
+    "PU", "PW", "QQ", "QS", "RA", "RE", "RI", "RK", "RS", "SA",
+    "SE", "SF", "SI", "SJ", "SM", "SO", "SP", "SR", "SS", "ST",
+    "SU", "TA", "TB", "TE", "TI", "TL", "TM", "TO", "TR", "TS",
+    "TU", "TV", "TW", "TY", "UB", "UD", "UH", "UI", "UK", "UP",
+    "US", "UT", "UV", "UW", "VA", "VC", "VD", "VH", "VI", "VJ",
+    "VN", "VO", "VP", "VR", "VS", "VU", "VV", "VW", "WA", "WC",
+    "WD", "WE", "WF", "WG", "WI", "WK", "WO", "WS", "WU", "WW",
+    "XC", "XI", "XL", "XP", "XU", "XV", "XX", "YE", "YI", "YO",
+    "YS", "YU", "ZE", "ZG", "ZH", "ZI", "ZN", "ZO", "ZS"
+  ],
   3: [
   "AAA", "AAD", "AAI", "AAK", "AAL", "AAM", "AAN", "AAP", "AAR", "AAS",
   "AAT", "AAW", "ABA", "ABC", "ABD", "ABE", "ABN", "ABP", "ABS", "ABT",
@@ -11871,7 +11927,7 @@ window.NL_GUESSES = {
 };
 
 window.NL_WORD_SETS = {};
-for (let len = 3; len <= 8; len++) {
+for (let len = 2; len <= 8; len++) {
   window.NL_WORD_SETS[len] = new Set(window.NL_GUESSES[len]);
 }
 

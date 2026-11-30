@@ -157,8 +157,8 @@ body {
 }
 
 .hero-lead {
-  margin: 0.85rem auto 1.5rem;
-  max-width: 30ch;
+  margin: 0.85rem auto 1rem;
+  max-width: 34ch;
   color: var(--muted);
   font-size: 0.98rem;
   line-height: 1.45;
@@ -396,21 +396,81 @@ body {
   border: 1px solid rgba(126, 196, 239, 0.4);
 }
 
-.start-score {
+.start-scores {
   position: absolute;
   top: calc(max(0.75rem, env(safe-area-inset-top)) + 2.4rem);
   left: 50%;
   transform: translateX(-50%);
   z-index: 5;
   margin: 0;
-  padding: 0.25rem 0.75rem;
-  border-radius: 999px;
+  max-width: min(96vw, 420px);
+  padding: 0.35rem 0.75rem;
+  border-radius: 12px;
   font-family: var(--font-display);
   font-weight: 600;
-  font-size: 0.85rem;
+  font-size: 0.78rem;
+  line-height: 1.35;
+  letter-spacing: 0.01em;
   color: var(--blue-glow);
   background: rgba(8, 32, 56, 0.55);
   border: 1px solid rgba(126, 196, 239, 0.28);
+  text-align: center;
+  white-space: normal;
+}
+
+.length-chooser {
+  width: min(100%, 380px);
+  margin: 0 auto 1.15rem;
+  text-align: center;
+}
+
+.length-chooser-label {
+  margin: 0 0 0.5rem;
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 0.92rem;
+  color: var(--blue-glow);
+  letter-spacing: 0.04em;
+}
+
+.length-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  justify-content: center;
+}
+
+.length-chip {
+  appearance: none;
+  border: 1.5px solid rgba(126, 196, 239, 0.35);
+  background: rgba(26, 111, 181, 0.2);
+  color: var(--ink);
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 0.9rem;
+  min-width: 2.35rem;
+  min-height: 2.35rem;
+  padding: 0.35rem 0.65rem;
+  border-radius: 10px;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+}
+
+.length-chip:active {
+  transform: scale(0.96);
+}
+
+.length-chip[data-length="auto"] {
+  min-width: auto;
+  padding-inline: 0.85rem;
+}
+
+.length-chip.is-selected {
+  background: linear-gradient(135deg, var(--red) 0%, var(--red-bright) 55%, #ff7043 100%);
+  border-color: rgba(255, 160, 140, 0.75);
+  color: #fff;
+  box-shadow: 0 6px 16px rgba(198, 40, 40, 0.35);
 }
 
 .screen-start {

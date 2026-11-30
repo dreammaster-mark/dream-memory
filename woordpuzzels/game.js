@@ -4,9 +4,10 @@
   const SETTINGS_KEY = "woordpuzzels-settings-v1";
   const PLAYERS_KEY = "woordpuzzels-players-v1";
   const NAME_MAX = 10;
-  const MIN_LEN = 3;
+  const MIN_LEN = 2;
   const MAX_LEN = 8;
   const DUO_WORD_LEN = 5;
+  const SCORE_KEYS = ["2", "3", "4", "5", "6", "7", "8", "auto"];
   const KB_ROWS = ["QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM"];
 
   const screens = {
@@ -38,7 +39,9 @@
     maxTriesRange: document.getElementById("setting-max-tries"),
     maxTriesOut: document.getElementById("out-max-tries"),
     playerBadgeStart: document.getElementById("player-badge-start"),
-    startScore: document.getElementById("start-score"),
+    startScores: document.getElementById("start-scores"),
+    lengthChips: document.getElementById("length-chips"),
+    hudLengthMode: document.getElementById("hud-length-mode"),
   };
 
   /** @type {{ maxTries: number }} */
@@ -47,7 +50,13 @@
 
   /** Game state */
   let mode = "solo"; // "solo" | "duo"
-  let wordLen = MIN_LEN;
+  /** @type {"auto" | 2 | 3 | 4 | 5 | 6 | 7 | 8} */
+  let lengthMode = "auto";
+  let progressiveLen = MIN_LEN;
+  /** Word length for the current round (solo or duo) */
+  let playWordLen = MIN_LEN;
+  /** @type {Record<string, number>} */
+  let scores = emptyScores();
   let secret = "";
   let row = 0;
   let col = 0;
@@ -59,8 +68,6 @@
   let currentGuess = "";
   /** @type {(string|null)[]} letter known correct at index, or null */
   let knownLetters = [];
-  let scoreTotal = 0;
-  let roundsWon = 0;
   /** @type {string | null} */
   let currentPlayer = null;
   /** @type {"boot" | "switch"} */
@@ -130,17 +137,66 @@
     return Math.min(MAX_LEN, Math.max(MIN_LEN, Math.floor(Number(n) || MIN_LEN)));
   }
 
+  function emptyScores() {
+    /** @type {Record<string, number>} */
+    const out = {};
+    for (const k of SCORE_KEYS) out[k] = 0;
+    return out;
+  }
+
+  function parseLengthMode(raw) {
+    if (raw === "auto" || raw === "oplopend") return "auto";
+    const n = Math.floor(Number(raw));
+    if (n >= MIN_LEN && n <= MAX_LEN) return /** @type {2|3|4|5|6|7|8} */ (n);
+    return "auto";
+  }
+
+  function normalizeScores(raw) {
+    const out = emptyScores();
+    if (raw && typeof raw === "object") {
+      for (const k of SCORE_KEYS) {
+        out[k] = Math.max(0, Math.round(Number(raw[k]) || 0));
+      }
+    }
+    return out;
+  }
+
+  function defaultProgress() {
+    return {
+      lengthMode: /** @type {"auto"} */ ("auto"),
+      progressiveLen: MIN_LEN,
+      scores: emptyScores(),
+      updatedAt: Date.now(),
+    };
+  }
+
+  function migrateProgress(p) {
+    // New schema
+    if (p && (p.scores || p.lengthMode != null || p.progressiveLen != null)) {
+      return {
+        lengthMode: parseLengthMode(p.lengthMode),
+        progressiveLen: clampLen(p.progressiveLen != null ? p.progressiveLen : p.wordLength),
+        scores: normalizeScores(p.scores),
+        updatedAt: Number(p.updatedAt) || Date.now(),
+      };
+    }
+    // Old schema { scoreTotal, wordLength }
+    const migrated = defaultProgress();
+    if (p && typeof p === "object") {
+      migrated.scores.auto = Math.max(0, Math.round(Number(p.scoreTotal) || 0));
+      migrated.progressiveLen = clampLen(p.wordLength);
+      migrated.lengthMode = "auto";
+      migrated.updatedAt = Number(p.updatedAt) || Date.now();
+    }
+    return migrated;
+  }
+
   function loadProgress() {
     if (!currentPlayer) return null;
     try {
       const raw = localStorage.getItem(progressKey(currentPlayer));
       if (!raw) return null;
-      const p = JSON.parse(raw);
-      return {
-        scoreTotal: Math.max(0, Math.round(Number(p.scoreTotal) || 0)),
-        wordLength: clampLen(p.wordLength),
-        roundsWon: Math.max(0, Math.round(Number(p.roundsWon) || 0)),
-      };
+      return migrateProgress(JSON.parse(raw));
     } catch {
       return null;
     }
@@ -151,12 +207,30 @@
     localStorage.setItem(
       progressKey(currentPlayer),
       JSON.stringify({
-        scoreTotal,
-        wordLength: wordLen,
-        roundsWon,
+        lengthMode,
+        progressiveLen,
+        scores,
         updatedAt: Date.now(),
       })
     );
+  }
+
+  function activeScoreKey() {
+    return lengthMode === "auto" ? "auto" : String(lengthMode);
+  }
+
+  function getScore() {
+    return scores[activeScoreKey()] || 0;
+  }
+
+  function addScore(pts) {
+    const key = activeScoreKey();
+    scores[key] = (scores[key] || 0) + Math.max(0, Math.round(Number(pts) || 0));
+  }
+
+  function lengthModeLabel() {
+    if (mode === "duo") return `Vast ${activeWordLen()}`;
+    return lengthMode === "auto" ? "Oplopend" : `Vast ${lengthMode}`;
   }
 
   function applyPlayerSession(name) {
@@ -166,15 +240,46 @@
     savePlayersStore(store);
     const progress = loadProgress();
     if (progress) {
-      scoreTotal = progress.scoreTotal;
-      wordLen = progress.wordLength;
-      roundsWon = progress.roundsWon;
+      lengthMode = progress.lengthMode;
+      progressiveLen = progress.progressiveLen;
+      scores = progress.scores;
     } else {
-      scoreTotal = 0;
-      wordLen = MIN_LEN;
-      roundsWon = 0;
+      const fresh = defaultProgress();
+      lengthMode = fresh.lengthMode;
+      progressiveLen = fresh.progressiveLen;
+      scores = fresh.scores;
       saveProgress();
     }
+    syncLengthChips();
+    updatePlayerBadges();
+  }
+
+  function formatStartScores() {
+    const parts = SCORE_KEYS.map((k) => {
+      const label = k === "auto" ? "Oplopend" : k;
+      return `${label}:${scores[k] || 0}`;
+    });
+    return `Scores — ${parts.join("  ")}`;
+  }
+
+  function syncLengthChips() {
+    if (!els.lengthChips) return;
+    els.lengthChips.querySelectorAll(".length-chip").forEach((btn) => {
+      const raw = btn.getAttribute("data-length");
+      const selected =
+        raw === "auto" ? lengthMode === "auto" : String(lengthMode) === String(raw);
+      btn.classList.toggle("is-selected", selected);
+      btn.setAttribute("aria-pressed", selected ? "true" : "false");
+    });
+  }
+
+  function setLengthModeFromUi(raw) {
+    lengthMode = parseLengthMode(raw);
+    if (lengthMode === "auto" && (progressiveLen < MIN_LEN || progressiveLen > MAX_LEN)) {
+      progressiveLen = MIN_LEN;
+    }
+    saveProgress();
+    syncLengthChips();
     updatePlayerBadges();
   }
 
@@ -189,21 +294,21 @@
         els.playerBadgeStart.setAttribute("hidden", "");
       }
     }
-    if (els.startScore) {
+    if (els.startScores) {
       if (currentPlayer) {
-        els.startScore.textContent = `Score: ${scoreTotal}`;
-        els.startScore.hidden = false;
-        els.startScore.removeAttribute("hidden");
+        els.startScores.textContent = formatStartScores();
+        els.startScores.hidden = false;
+        els.startScores.removeAttribute("hidden");
       } else {
-        els.startScore.hidden = true;
-        els.startScore.setAttribute("hidden", "");
+        els.startScores.hidden = true;
+        els.startScores.setAttribute("hidden", "");
       }
     }
     if (els.hudPlayer) {
       els.hudPlayer.textContent = currentPlayer || "—";
     }
     if (els.hudScore) {
-      els.hudScore.textContent = String(scoreTotal);
+      els.hudScore.textContent = String(getScore());
     }
   }
 
@@ -320,8 +425,20 @@
     });
   }
 
+  function resolveStartLen(optSecret) {
+    if (mode === "duo") {
+      // Guest/host: prefer length of the shared secret when present
+      if (optSecret && String(optSecret).length) return clampLen(String(optSecret).length);
+      // Duo: selected fixed length, or 5 when oplopend is selected
+      if (lengthMode === "auto") return DUO_WORD_LEN;
+      return lengthMode;
+    }
+    if (lengthMode === "auto") return progressiveLen;
+    return lengthMode;
+  }
+
   function activeWordLen() {
-    return mode === "duo" ? DUO_WORD_LEN : wordLen;
+    return playWordLen;
   }
 
   function wordList(len) {
@@ -347,6 +464,7 @@
     const list = wordList(len);
     if (!list.length) {
       const fallbacks = {
+        2: "IK",
         3: "ZON",
         4: "HUIS",
         5: "WOORD",
@@ -412,8 +530,9 @@
   function updateHud() {
     const len = activeWordLen();
     if (els.hudPlayer) els.hudPlayer.textContent = currentPlayer || "—";
-    if (els.hudScore) els.hudScore.textContent = String(scoreTotal);
+    if (els.hudScore) els.hudScore.textContent = String(getScore());
     if (els.hudLength) els.hudLength.textContent = String(len);
+    if (els.hudLengthMode) els.hudLengthMode.textContent = lengthModeLabel();
     if (els.hudTry) els.hudTry.textContent = `${Math.min(row + 1, maxTries)}/${maxTries}`;
     if (els.hudDuo) {
       if (mode === "duo") {
@@ -553,8 +672,10 @@
   }
 
   function startRound(optSecret) {
-    const len = activeWordLen();
-    secret = optSecret || pickSecret(len);
+    playWordLen = resolveStartLen(optSecret);
+    secret = optSecret || pickSecret(playWordLen);
+    if (secret && secret.length) playWordLen = secret.length;
+    const len = playWordLen;
     row = 0;
     col = 0;
     currentGuess = "";
@@ -585,18 +706,21 @@
     els.resultTitle.textContent = won ? "Gewonnen!" : "Helaas…";
     if (won) {
       const pts = earnedPoints || 0;
+      const nextLen = activeWordLen();
       const nextHint =
         mode === "solo"
-          ? wordLen >= MAX_LEN
-            ? " Je blijft op 8 letters."
-            : ` Volgende ronde: ${wordLen} letters.`
+          ? lengthMode === "auto"
+            ? nextLen >= MAX_LEN
+              ? " Je blijft op 8 letters."
+              : ` Volgende ronde: ${nextLen} letters.`
+            : ` Je blijft op ${nextLen} letters.`
           : "";
       els.resultDetail.textContent = `Het woord was ${secret}. Opgelost in ${row + 1} ${
         row === 0 ? "poging" : "pogingen"
       }. +${pts} punten.${nextHint}`;
     } else {
       const retryHint =
-        mode === "solo" ? ` Probeer opnieuw met ${wordLen} letters.` : "";
+        mode === "solo" ? ` Probeer opnieuw met ${activeWordLen()} letters.` : "";
       els.resultDetail.textContent = `Het woord was ${secret}. Volgende keer beter!${retryHint}`;
     }
     els.resultOverlay.hidden = false;
@@ -620,9 +744,10 @@
     const len = secret.length;
     const pts = pointsForWin(len, attemptsUsed);
     if (mode === "solo") {
-      scoreTotal += pts;
-      roundsWon += 1;
-      wordLen = Math.min(MAX_LEN, wordLen + 1);
+      addScore(pts);
+      if (lengthMode === "auto") {
+        progressiveLen = Math.min(MAX_LEN, progressiveLen + 1);
+      }
       saveProgress();
     }
     showResult(true, pts);
@@ -630,7 +755,7 @@
 
   function onLose() {
     if (mode === "solo") {
-      // Score unchanged; stay at same length
+      // Score unchanged; stay at same length (progressiveLen unchanged)
       saveProgress();
     }
     showResult(false, 0);
@@ -755,13 +880,14 @@
     }
     duoReady = false;
     mode = "solo";
-    // Reload solo length from saved progress (duo may have used fixed 5)
+    // Reload solo mode from saved progress
     const progress = loadProgress();
     if (progress) {
-      wordLen = progress.wordLength;
-      scoreTotal = progress.scoreTotal;
-      roundsWon = progress.roundsWon;
+      lengthMode = progress.lengthMode;
+      progressiveLen = progress.progressiveLen;
+      scores = progress.scores;
     }
+    syncLengthChips();
     updatePlayerBadges();
     showScreen("start");
   }
@@ -769,7 +895,7 @@
   function nextWord() {
     round++;
     if (mode === "duo" && duo && isHost) {
-      const next = pickSecret(DUO_WORD_LEN);
+      const next = pickSecret(activeWordLen());
       duo.send({ type: "new-round", secret: next, round, maxTries });
       startRound(next);
     } else if (mode === "duo" && !isHost) {
@@ -787,9 +913,9 @@
     maxTries = settings.maxTries;
     const progress = loadProgress();
     if (progress) {
-      wordLen = progress.wordLength;
-      scoreTotal = progress.scoreTotal;
-      roundsWon = progress.roundsWon;
+      lengthMode = progress.lengthMode;
+      progressiveLen = progress.progressiveLen;
+      scores = progress.scores;
     }
     buildKeyboard();
     showScreen("play");
@@ -807,7 +933,7 @@
     duo.onConnected = () => {
       duoReady = true;
       if (isHost) {
-        const s = pickSecret(DUO_WORD_LEN);
+        const s = pickSecret(activeWordLen());
         duo.send({ type: "start", secret: s, round: 1, maxTries });
         round = 1;
         maxTries = settings.maxTries;
@@ -888,6 +1014,17 @@
   }
 
   // ——— Bind UI ———
+  els.lengthChips?.addEventListener("click", (e) => {
+    const t = e.target;
+    if (!(t instanceof HTMLElement)) return;
+    const btn = t.closest(".length-chip");
+    if (!btn) return;
+    if (!requirePlayer()) return;
+    const raw = btn.getAttribute("data-length");
+    if (raw == null) return;
+    setLengthModeFromUi(raw);
+  });
+
   document.getElementById("btn-solo")?.addEventListener("click", () => startSolo());
   document.getElementById("btn-duo")?.addEventListener("click", () => {
     if (!requirePlayer()) return;
@@ -960,6 +1097,7 @@
   window.addEventListener("keydown", onPhysicalKey);
 
   buildKeyboard();
+  syncLengthChips();
   showScreen("start");
 
   // Auto-login laatste speler, anders registratie vragen
