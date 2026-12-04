@@ -178,14 +178,45 @@
     return myDuoRole() === "host" ? "guest" : "host";
   }
 
+  function duoTurnSec() {
+    return Math.min(90, Math.max(15, settings.duoTurnSec || 30));
+  }
+
   function applyDuoTurnLock() {
     if (finished) return;
     if (mode === "duo") {
       locked = !isMyTurn();
       scheduleTurnSync();
-      // New clock whenever the turn lock is (re)applied after a move / round start
-      startDuoTurnTimer({ broadcast: isMyTurn() });
     }
+  }
+
+  /**
+   * Pass the turn and ALWAYS (re)start denktijd for the new player.
+   * @param {"host"|"guest"} next
+   * @param {{ reason?: string, endsAt?: number, fromPeer?: boolean }} [opts]
+   */
+  function passDuoTurn(next, opts) {
+    if (mode !== "duo" || finished) return;
+    if (next !== "host" && next !== "guest") return;
+    duoTurn = next;
+    applyDuoTurnLock();
+    const fromPeer = Boolean(opts && opts.fromPeer);
+    const endsAt =
+      opts && typeof opts.endsAt === "number" && opts.endsAt > Date.now()
+        ? opts.endsAt
+        : 0;
+    if (endsAt) {
+      // Shared absolute deadline (wrong guess / timeout packet)
+      startDuoTurnTimer({
+        endsAt,
+        forceReset: false,
+        broadcast: !fromPeer,
+      });
+    } else {
+      // Brand-new full denktijd
+      startDuoTurnTimer({ forceReset: true, broadcast: !fromPeer });
+    }
+    updateHud();
   }
 
   function duoTurnStatus() {
@@ -220,17 +251,21 @@
   }
 
   /**
-   * @param {{ endsAt?: number, broadcast?: boolean }} [opts]
+   * Start/reset the visible think timer.
+   * - Default: full denktijd opnieuw (forceReset).
+   * - forceReset:false + endsAt: volg de klok van de peer.
+   * @param {{ endsAt?: number, broadcast?: boolean, forceReset?: boolean }} [opts]
    */
   function startDuoTurnTimer(opts) {
     if (mode !== "duo" || finished) {
       clearDuoTurnTimer();
       return;
     }
-    const sec = Math.min(90, Math.max(15, settings.duoTurnSec || 30));
-    const fromPeer = opts && typeof opts.endsAt === "number" ? opts.endsAt : 0;
-    duoTurnEndsAt =
-      fromPeer > Date.now() - 2000 ? fromPeer : Date.now() + sec * 1000;
+    const sec = duoTurnSec();
+    const peerEnds =
+      opts && typeof opts.endsAt === "number" ? opts.endsAt : 0;
+    const followPeer = opts && opts.forceReset === false && peerEnds > Date.now();
+    duoTurnEndsAt = followPeer ? peerEnds : Date.now() + sec * 1000;
     duoTimeoutArmed = true;
 
     if (els.hudDuoTimerStat) {
@@ -238,7 +273,7 @@
       els.hudDuoTimerStat.removeAttribute("hidden");
     }
 
-    if (opts && opts.broadcast && duo && isMyTurn()) {
+    if (opts && opts.broadcast && duo) {
       duo.send({
         type: "turn-clock",
         endsAt: duoTurnEndsAt,
@@ -276,7 +311,7 @@
       onDuoTurnTimeout();
       return;
     }
-    // Peer packet lost? After 1.5s past deadline, take the turn locally
+    // Peer packet lost? After 1.5s past deadline, take the turn locally with fresh timer
     if (
       !isMyTurn() &&
       !finished &&
@@ -286,9 +321,7 @@
     ) {
       duoTimeoutArmed = false;
       clearCurrentGuessDraft();
-      duoTurn = myDuoRole();
-      applyDuoTurnLock();
-      updateHud();
+      passDuoTurn(myDuoRole(), { reason: "timeout-mirror" });
       setStatus("Tegenstander was te laat — jij bent aan de beurt");
     }
   }
@@ -314,7 +347,8 @@
     if (mode !== "duo" || finished || !isMyTurn()) return;
     clearCurrentGuessDraft();
     const nextTurn = otherDuoRole();
-    duoTurn = nextTurn;
+    const sec = duoTurnSec();
+    const endsAt = Date.now() + sec * 1000;
     if (duo) {
       duo.send({
         type: "turn-timeout",
@@ -322,10 +356,11 @@
         round,
         row,
         player: myDuoRole(),
+        endsAt,
+        turnSec: sec,
       });
     }
-    applyDuoTurnLock();
-    updateHud();
+    passDuoTurn(nextTurn, { reason: "timeout", endsAt, fromPeer: false });
     setStatus("Tijd om! Beurt doorgegeven");
   }
 
@@ -337,13 +372,19 @@
     if (data.round != null && !sameRound(data.round, round)) return;
     if (data.player && data.player === myDuoRole()) return;
     clearCurrentGuessDraft();
-    if (data.nextTurn === "host" || data.nextTurn === "guest") {
-      duoTurn = data.nextTurn;
-    } else {
-      duoTurn = myDuoRole();
-    }
-    applyDuoTurnLock();
-    updateHud();
+    const next =
+      data.nextTurn === "host" || data.nextTurn === "guest"
+        ? data.nextTurn
+        : myDuoRole();
+    const endsAt =
+      typeof data.endsAt === "number" && data.endsAt > Date.now()
+        ? data.endsAt
+        : 0;
+    passDuoTurn(next, {
+      reason: "timeout-remote",
+      endsAt: endsAt || undefined,
+      fromPeer: true,
+    });
     setStatus(
       isMyTurn()
         ? "Tegenstander was te laat — jij bent aan de beurt"
@@ -1334,6 +1375,8 @@
     finished = false;
     if (mode === "duo") {
       applyDuoTurnLock();
+      // New round → full denktijd opnieuw
+      startDuoTurnTimer({ forceReset: true, broadcast: isMyTurn() });
     } else {
       locked = false;
     }
@@ -1545,6 +1588,7 @@
       states.every((s) => s === "correct");
 
     const nextTurn = otherDuoRole();
+    const turnEndsAt = Date.now() + duoTurnSec() * 1000;
     if (mode === "duo" && duo) {
       const payload = {
         type: "guess",
@@ -1556,6 +1600,8 @@
         round,
         wordLen: secret.length,
         nextTurn,
+        endsAt: turnEndsAt,
+        turnSec: duoTurnSec(),
       };
       lastSentGuess = payload;
       lastGuessResendAt = 0;
@@ -1564,6 +1610,7 @@
 
     if (won) {
       clearTurnSyncTimer();
+      clearDuoTurnTimer();
       onWin();
       if (mode === "duo" && duo) {
         duo.send({ type: "result", won: true, winner: myDuoRole(), secret });
@@ -1573,6 +1620,7 @@
 
     if (row >= maxTries - 1) {
       clearTurnSyncTimer();
+      clearDuoTurnTimer();
       onLose({ reason: "exhausted", secretWord: secret });
       if (mode === "duo" && duo) {
         duo.send({ type: "result", won: false, secret });
@@ -1583,11 +1631,9 @@
     row++;
     seedRowFromKnown();
     if (mode === "duo") {
-      duoTurn = nextTurn;
-      applyDuoTurnLock();
-      updateHud();
+      // Wrong answer → other player + full timer reset
+      passDuoTurn(nextTurn, { reason: "wrong-guess", endsAt: turnEndsAt });
       setStatus(duoTurnStatus());
-      // Tell peer our authoritative turn immediately (heals lost-guess deadlock)
       sendTurnSync();
     } else {
       updateHud();
@@ -1776,9 +1822,15 @@
     // Ignore duplicate / stale row (e.g. resent guess we already applied)
     if (guessRow < row) {
       if (data.nextTurn === "host" || data.nextTurn === "guest") {
-        duoTurn = data.nextTurn;
-        applyDuoTurnLock();
-        updateHud();
+        const endsAt =
+          typeof data.endsAt === "number" && data.endsAt > Date.now()
+            ? data.endsAt
+            : 0;
+        passDuoTurn(data.nextTurn, {
+          reason: "stale-guess-sync",
+          endsAt: endsAt || undefined,
+          fromPeer: Boolean(endsAt),
+        });
         setStatus(duoTurnStatus());
       }
       return;
@@ -1822,15 +1874,22 @@
     }
 
     row = guessRow + 1;
-    if (data.nextTurn === "host" || data.nextTurn === "guest") {
-      duoTurn = data.nextTurn;
-    } else {
-      duoTurn = myDuoRole(); // fallback
-    }
     finished = false;
-    applyDuoTurnLock();
+    const next =
+      data.nextTurn === "host" || data.nextTurn === "guest"
+        ? data.nextTurn
+        : myDuoRole();
+    const endsAt =
+      typeof data.endsAt === "number" && data.endsAt > Date.now()
+        ? data.endsAt
+        : 0;
+    // Wrong remote guess → our turn (or theirs) with fresh / synced denktijd
+    passDuoTurn(next, {
+      reason: "wrong-guess-remote",
+      endsAt: endsAt || undefined,
+      fromPeer: Boolean(endsAt),
+    });
     seedRowFromKnown();
-    updateHud();
     setStatus(duoTurnStatus());
   }
 
@@ -1931,9 +1990,21 @@
             Math.max(15, Math.round(data.turnSec / 5) * 5)
           );
         }
-        if (typeof data.endsAt === "number") {
-          startDuoTurnTimer({ endsAt: data.endsAt, broadcast: false });
+        if (data.duoTurn === "host" || data.duoTurn === "guest") {
+          duoTurn = data.duoTurn;
+          applyDuoTurnLock();
         }
+        if (typeof data.endsAt === "number" && data.endsAt > Date.now()) {
+          // Follow peer's freshly reset clock for this beurt
+          startDuoTurnTimer({
+            endsAt: data.endsAt,
+            forceReset: false,
+            broadcast: false,
+          });
+        } else {
+          startDuoTurnTimer({ forceReset: true, broadcast: false });
+        }
+        updateHud();
         return;
       }
       if (data.type === "turn-timeout") {
