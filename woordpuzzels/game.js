@@ -1424,11 +1424,6 @@
       duoTurn = starter;
       lastSentGuess = null;
       clearTurnSyncTimer();
-      // Lock until new-round is posted — first guess must not overtake it on ntfy
-      locked = true;
-      finished = false;
-      hideResult();
-      setStatus("Nieuwe ronde starten…");
       const payload = {
         type: "new-round",
         secret: next,
@@ -1439,12 +1434,15 @@
         duoRoundsAtLen,
       };
       lastHostRoundPayload = payload;
-      const startedRound = round;
-      Promise.resolve(duo.send(payload)).finally(() => {
-        if (mode !== "duo" || !duo) return;
-        if (round !== startedRound) return;
-        startRound(next);
-      });
+      // Same order as the last working connect build (2026015): publish then start locally.
+      // A short lock reduces guess-before-new-round races without touching the handshake.
+      duo.send(payload);
+      startRound(next);
+      locked = true;
+      window.setTimeout(() => {
+        if (mode !== "duo" || finished) return;
+        applyDuoTurnLock();
+      }, 350);
     } else {
       round++;
       startRound();
@@ -1576,8 +1574,6 @@
         lastSentGuess = null;
         duoTurn = "host";
         const s = pickSecret(duoWordLen);
-        round = 1;
-        maxTries = settings.maxTries;
         const payload = {
           type: "start",
           secret: s,
@@ -1588,13 +1584,14 @@
           duoRoundsAtLen: 0,
         };
         lastHostRoundPayload = payload;
-        // Fire start immediately (ordered send queue) — do not block connect UI
         duo.send(payload);
+        round = 1;
+        maxTries = settings.maxTries;
         buildKeyboard();
         showScreen("play");
         startRound(s);
       } else {
-        // Guest: if start was lost, ask host to resent
+        // Guest connected — if start packet was lost, ask host to resent
         scheduleGuestStartRequest();
       }
     };
