@@ -6,6 +6,7 @@
    * Werkt sinds 2026023/2026024 voor: PC-tabs én gsm ↔ S12.
    * 2026030: dual-relay (publish+listen op ALLE ntfy-servers) — geen gesplitste
    *          failover meer, wél redundantie als één relay 429 geeft.
+   * 2026033: guest blijft pollen tot startwoord binnen is (niet stoppen bij welcome).
    *
    * HOU DIT ZO BIJ UPDATES:
    * 1) Zelfde browser/tabs: BroadcastChannel + localStorage (lokaal, geen ntfy).
@@ -101,6 +102,8 @@
       /** @type {AbortController[]} */
       this._streamAborts = [];
       this._streamEpoch = 0;
+      /** Guest: keep handshake poll until first start/new-round */
+      this._gotGameStart = false;
     }
 
     _servers() {
@@ -296,16 +299,29 @@
       }
     }
 
+    _needsHandshakePoll() {
+      if (this._destroyed) return false;
+      // Guest must keep polling until the start word arrives — stopping at
+      // welcome/hello dropped the start packet when the live stream blipped.
+      if (this.role === "guest") return !this._gotGameStart;
+      return !this._connectedPeer;
+    }
+
     _startHandshakePoll() {
       this._stopHandshakePoll();
       this._pollOnce();
       this._handshakePollTimer = window.setInterval(() => {
-        if (this._destroyed || this._connectedPeer) {
+        if (!this._needsHandshakePoll()) {
           this._stopHandshakePoll();
           return;
         }
         this._pollOnce();
       }, HANDSHAKE_POLL_MS);
+    }
+
+    _markGameStarted() {
+      this._gotGameStart = true;
+      if (this.role === "guest") this._stopHandshakePoll();
     }
 
     _markConnected(via) {
@@ -314,7 +330,12 @@
       if (this.role === "guest") {
         this._publish({ type: "hello", role: "guest" });
       }
-      this._stopHandshakePoll();
+      // Host: stop handshake poll. Guest: keep polling until start word.
+      if (this.role === "host") {
+        this._stopHandshakePoll();
+      } else if (!this._gotGameStart) {
+        this._startHandshakePoll();
+      }
       if (this._helloTimer != null) {
         window.clearInterval(this._helloTimer);
         this._helloTimer = null;
@@ -377,9 +398,14 @@
         }
         if (type === "start" || type === "new-round") {
           this._markConnected(path);
+          this._markGameStarted();
           if (typeof this.onMessage === "function") this.onMessage(data);
           return;
         }
+      }
+
+      if (type === "start" || type === "new-round") {
+        this._markGameStarted();
       }
 
       if (type === "hello" || type === "welcome" || type === "ping") return;
@@ -606,6 +632,7 @@
         // Look back enough to catch a guest hello that landed while we spun up
         this._since = Math.floor(Date.now() / 1000) - 120;
         this._rateLimitedUntil = {};
+        this._gotGameStart = false;
         this.role = "host";
         this._connectedPeer = false;
         this.clientId = randomClientId();
@@ -657,6 +684,7 @@
         this._seenIds = new Set();
         this._since = Math.floor(Date.now() / 1000) - 180;
         this._rateLimitedUntil = {};
+        this._gotGameStart = false;
         this.role = "guest";
         this._connectedPeer = false;
         this.clientId = randomClientId();

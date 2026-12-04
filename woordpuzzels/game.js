@@ -461,18 +461,39 @@
   function scheduleGuestStartRequest() {
     clearStartRequestTimer();
     if (mode !== "duo" || isHost || !duo) return;
-    // Immediate ask, then retry every 4s until the start word arrives
-    if (!secret || !secret.length) {
-      duo.send({ type: "start-request", role: "guest" });
+    if (secret && secret.length) return;
+    // Immediate ask, then retry until the start word arrives
+    duo.send({ type: "start-request", role: "guest" });
+    if (els.duoJoinError) {
+      els.duoJoinError.textContent =
+        "Verbonden — wachten op het startwoord van de host…";
+      els.duoJoinError.hidden = false;
+      els.duoJoinError.removeAttribute("hidden");
     }
+    setStatus("Verbonden — wachten op het startwoord…");
     startRequestTimer = window.setTimeout(() => {
       startRequestTimer = null;
       if (mode !== "duo" || isHost || !duo) return;
-      if (secret && secret.length) return; // already have a word
-      duo.send({ type: "start-request", role: "guest" });
-      setStatus("Nog wachten op het woord van de host…");
+      if (secret && secret.length) return;
       scheduleGuestStartRequest();
-    }, 4000);
+    }, 2500);
+  }
+
+  /** Host: push start/new-round a few times so a flaky relay still delivers it. */
+  function burstSendRoundPayload(payload) {
+    if (!duo || !payload) return;
+    lastRoundPayload = payload;
+    duo.send(Object.assign({}, payload));
+    [700, 1800, 4000].forEach((ms) => {
+      window.setTimeout(() => {
+        if (mode !== "duo" || !duo || !lastRoundPayload) return;
+        if (lastRoundPayload.type !== payload.type) return;
+        if (payload.round != null && lastRoundPayload.round !== payload.round) return;
+        // Guest already playing with this secret — stop
+        if (!isHost && secret && secret.length) return;
+        duo.send(Object.assign({}, lastRoundPayload));
+      }, ms);
+    });
   }
 
   /** Non-winner: ask whoever started the next round to resent new-round. */
@@ -1427,11 +1448,13 @@
       const sharedEnds =
         clockOpts && typeof clockOpts.endsAt === "number" ? clockOpts.endsAt : 0;
       if (sharedEnds > Date.now()) {
-        // Same countdown on host + guest; starter still announces turn-clock
+        // endsAt already travels inside start/new-round — do NOT also blast
+        // turn-clock here (it raced ahead of start and left the joiner without
+        // a word while "connected").
         startDuoTurnTimer({
           endsAt: sharedEnds,
           forceReset: false,
-          broadcast: isMyTurn(),
+          broadcast: false,
         });
       } else {
         // Starter owns the clock and broadcasts turn-clock
@@ -1837,18 +1860,10 @@
         starter,
         endsAt,
       };
-      lastRoundPayload = payload;
-      // Publish then start locally; one delayed resent heals lost new-round on phones
-      duo.send(payload);
+      burstSendRoundPayload(payload);
       startRound(next, { endsAt });
       locked = true;
       clearRoundResendTimer();
-      roundResendTimer = window.setTimeout(() => {
-        roundResendTimer = null;
-        if (mode !== "duo" || !duo || !lastRoundPayload) return;
-        if (lastRoundPayload.round !== round) return;
-        duo.send(Object.assign({}, lastRoundPayload));
-      }, 2200);
       window.setTimeout(() => {
         if (mode !== "duo" || finished) return;
         applyDuoTurnLock();
@@ -2085,16 +2100,9 @@
             starter: "host",
             endsAt,
           };
-          lastRoundPayload = payload;
-          duo.send(payload);
-          // One delayed resent so the joiner still gets the word if the first POST drops
-          window.setTimeout(() => {
-            if (mode === "duo" && duo && lastRoundPayload && lastRoundPayload.type === "start") {
-              duo.send(Object.assign({}, lastRoundPayload));
-            }
-          }, 2000);
           round = 1;
           maxTries = settings.maxTries;
+          burstSendRoundPayload(payload);
           buildKeyboard();
           showScreen("play");
           startRound(s, { endsAt });
@@ -2143,14 +2151,50 @@
         // Whoever last started a round can resent (host OR winning guest)
         if (lastRoundPayload && duo) {
           duo.send(Object.assign({}, lastRoundPayload));
+          window.setTimeout(() => {
+            if (lastRoundPayload && duo) {
+              duo.send(Object.assign({}, lastRoundPayload));
+            }
+          }, 500);
+        } else if (
+          data.type === "start-request" &&
+          isHost &&
+          secret &&
+          secret.length &&
+          duo
+        ) {
+          // Rebuild if payload was lost but host already plays
+          const rebuilt = {
+            type: "start",
+            secret,
+            round,
+            maxTries,
+            wordLen: secret.length,
+            duoTurn,
+            duoRoundsAtLen,
+            turnSec: settings.duoTurnSec,
+            starter: duoLastWinner || "host",
+            endsAt: duoTurnEndsAt || Date.now() + duoTurnSec() * 1000,
+          };
+          burstSendRoundPayload(rebuilt);
         }
         return;
       }
       if (data.type === "turn-sync") {
+        // Guest still waiting for the word — ignore game sync
+        if (!secret || !secret.length) {
+          scheduleGuestStartRequest();
+          return;
+        }
         handleTurnSync(data);
         return;
       }
       if (data.type === "turn-clock") {
+        // Premature clock before start left joiners "connected" without a word
+        if (!secret || !secret.length) {
+          scheduleGuestStartRequest();
+          return;
+        }
         if (typeof data.turnSec === "number") {
           settings.duoTurnSec = Math.min(
             90,
@@ -2234,6 +2278,10 @@
         showScreen("play");
         startRound(data.secret, sharedEnds ? { endsAt: sharedEnds } : undefined);
       } else if (data.type === "guess") {
+        if (!secret || !secret.length) {
+          scheduleGuestStartRequest();
+          return;
+        }
         if (data.player && data.player === myDuoRole()) return;
         applyRemoteGuess(data);
       } else if (data.type === "result") {
