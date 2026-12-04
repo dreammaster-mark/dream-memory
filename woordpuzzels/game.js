@@ -92,6 +92,47 @@
   let duo = null;
   let duoReady = false;
   let isHost = false;
+  /** Whose turn in duo: host starts after start / new-round */
+  let duoTurn = "host";
+
+  function myDuoRole() {
+    return isHost ? "host" : "guest";
+  }
+
+  function isMyTurn() {
+    return mode !== "duo" || duoTurn === myDuoRole();
+  }
+
+  function otherDuoRole() {
+    return myDuoRole() === "host" ? "guest" : "host";
+  }
+
+  function applyDuoTurnLock() {
+    if (finished) return;
+    if (mode === "duo") {
+      locked = !isMyTurn();
+    }
+  }
+
+  function duoTurnStatus() {
+    if (mode !== "duo" || finished) return "";
+    return isMyTurn() ? "Jij bent aan de beurt" : "Beurt van de tegenstander";
+  }
+
+  function updateDuoTurnHud() {
+    if (!els.hudDuo) return;
+    if (mode === "duo") {
+      els.hudDuo.hidden = false;
+      els.hudDuo.removeAttribute("hidden");
+      const label = els.hudDuo.querySelector(".stat-label");
+      const value = els.hudDuo.querySelector(".stat-value") || document.getElementById("hud-mode");
+      if (label) label.textContent = "Beurt";
+      if (value) value.textContent = isMyTurn() ? "Jij" : "Tegenstander";
+    } else {
+      els.hudDuo.hidden = true;
+      els.hudDuo.setAttribute("hidden", "");
+    }
+  }
 
   function loadSettings() {
     try {
@@ -726,15 +767,7 @@
     if (els.hudLength) els.hudLength.textContent = String(len);
     if (els.hudLengthMode) els.hudLengthMode.textContent = lengthModeLabel();
     if (els.hudTry) els.hudTry.textContent = `${Math.min(row + 1, maxTries)}/${maxTries}`;
-    if (els.hudDuo) {
-      if (mode === "duo") {
-        els.hudDuo.hidden = false;
-        els.hudDuo.removeAttribute("hidden");
-      } else {
-        els.hudDuo.hidden = true;
-        els.hudDuo.setAttribute("hidden", "");
-      }
-    }
+    updateDuoTurnHud();
   }
 
   function buildGrid() {
@@ -873,8 +906,13 @@
     currentGuess = "";
     knownLetters = Array(len).fill(null);
     keyState = {};
-    locked = false;
     finished = false;
+    if (mode === "duo") {
+      duoTurn = "host";
+      applyDuoTurnLock();
+    } else {
+      locked = false;
+    }
     buildGrid();
     refreshKeyboardColors();
     seedRowFromKnown();
@@ -885,18 +923,27 @@
     }
     hideResult();
     if (mode === "duo") {
-      setStatus(isHost ? "Jij bent host — raad het woord!" : "Duo — raad hetzelfde woord!");
+      setStatus(duoTurnStatus());
     } else {
       setStatus(`Typ een Nederlands woord van ${len} letters`);
     }
   }
 
-  function showResult(won, earnedPoints) {
+  /**
+   * @param {boolean} won
+   * @param {number} [earnedPoints]
+   * @param {{ title?: string, detail?: string }} [opts]
+   */
+  function showResult(won, earnedPoints, opts) {
     finished = true;
     locked = true;
     if (!els.resultOverlay) return;
-    els.resultTitle.textContent = won ? "Gewonnen!" : "Helaas…";
-    if (won) {
+    const custom = opts && typeof opts === "object" ? opts : null;
+    if (custom && (custom.title || custom.detail)) {
+      els.resultTitle.textContent = custom.title || (won ? "Gewonnen!" : "Verloren");
+      els.resultDetail.textContent = custom.detail || "";
+    } else if (won) {
+      els.resultTitle.textContent = "Gewonnen!";
       const pts = earnedPoints || 0;
       const nextLen = activeWordLen();
       const nextHint =
@@ -911,6 +958,7 @@
         row === 0 ? "poging" : "pogingen"
       }. +${pts} punten.${nextHint}`;
     } else {
+      els.resultTitle.textContent = "Helaas…";
       const retryHint =
         mode === "solo" ? ` Probeer opnieuw met ${activeWordLen()} letters.` : "";
       els.resultDetail.textContent = `Het woord was ${secret}. Volgende keer beter!${retryHint}`;
@@ -942,15 +990,40 @@
       }
       saveProgress();
     }
-    showResult(true, pts);
+    if (mode === "duo") {
+      showResult(true, pts, {
+        title: "Gewonnen!",
+        detail: "Je raadde het woord.",
+      });
+    } else {
+      showResult(true, pts);
+    }
   }
 
-  function onLose() {
+  /**
+   * @param {{ reason?: "opponent" | "exhausted", secretWord?: string }} [opts]
+   */
+  function onLose(opts) {
     if (mode === "solo") {
       // Score unchanged; stay at same length (progressiveLen unchanged)
       saveProgress();
     }
-    showResult(false, 0);
+    if (mode === "duo") {
+      const word = (opts && opts.secretWord) || secret;
+      if (opts && opts.reason === "opponent") {
+        showResult(false, 0, {
+          title: "Verloren",
+          detail: `Verloren — tegenstander raadde ${word}.`,
+        });
+      } else {
+        showResult(false, 0, {
+          title: "Verloren",
+          detail: `Niemand raadde het woord: ${word}`,
+        });
+      }
+    } else {
+      showResult(false, 0);
+    }
   }
 
   function guessIsBanned(word) {
@@ -964,8 +1037,19 @@
   }
 
   function submitGuess() {
-    if (locked || finished) return;
+    if (finished) return;
+    if (mode === "duo" && !isMyTurn()) {
+      setStatus("Wacht op de beurt van de ander");
+      return;
+    }
+    if (locked) return;
+
     const len = activeWordLen();
+    if (!secret || secret.length !== len) {
+      setStatus("Nog geen woord — even wachten");
+      return;
+    }
+
     const chars = guessChars();
     if (chars.some((ch) => !ch)) {
       setStatus(`Vul ${len} letters in`);
@@ -973,7 +1057,7 @@
     }
     const guess = chars.join("");
 
-    // Names, abbreviations and Roman numerals: reject without consuming an attempt
+    // Names, abbreviations and Roman numerals: reject without consuming an attempt / turn
     if (guessIsBanned(guess)) {
       const msg =
         (typeof window.bannedGuessMessage === "function" && window.bannedGuessMessage()) ||
@@ -989,35 +1073,63 @@
     }
     refreshKeyboardColors();
 
-    if (mode === "duo" && duo) {
-      duo.send({ type: "guess", guess, states, row, player: isHost ? "host" : "guest" });
-    }
-
-    const won = states.every((s) => s === "correct");
-    if (won) {
-      onWin();
-      if (mode === "duo" && duo) duo.send({ type: "result", won: true, secret });
-      return;
-    }
-
-    if (row >= maxTries - 1) {
-      onLose();
-      if (mode === "duo" && duo) duo.send({ type: "result", won: false, secret });
-      return;
-    }
-
     for (let c = 0; c < len; c++) {
       if (states[c] === "correct") knownLetters[c] = guess[c];
     }
 
+    const won =
+      secret.length === len &&
+      states.length === len &&
+      states.length > 0 &&
+      states.every((s) => s === "correct");
+
+    if (mode === "duo" && duo) {
+      duo.send({
+        type: "guess",
+        guess,
+        states,
+        row,
+        knownLetters: knownLetters.slice(),
+        player: myDuoRole(),
+      });
+    }
+
+    if (won) {
+      onWin();
+      if (mode === "duo" && duo) {
+        duo.send({ type: "result", won: true, winner: myDuoRole(), secret });
+      }
+      return;
+    }
+
+    if (row >= maxTries - 1) {
+      onLose({ reason: "exhausted", secretWord: secret });
+      if (mode === "duo" && duo) {
+        duo.send({ type: "result", won: false, secret });
+      }
+      return;
+    }
+
     row++;
     seedRowFromKnown();
-    updateHud();
-    setStatus("");
+    if (mode === "duo") {
+      duoTurn = otherDuoRole();
+      applyDuoTurnLock();
+      updateHud();
+      setStatus(duoTurnStatus());
+    } else {
+      updateHud();
+      setStatus("");
+    }
   }
 
   function handleKey(key) {
-    if (locked || finished) return;
+    if (finished) return;
+    if (mode === "duo" && !isMyTurn()) {
+      setStatus("Wacht op de beurt van de ander");
+      return;
+    }
+    if (locked) return;
     const len = activeWordLen();
     if (key === "ENTER") {
       submitGuess();
@@ -1090,6 +1202,8 @@
       duo = null;
     }
     duoReady = false;
+    isHost = false;
+    duoTurn = "host";
     mode = "solo";
     // Reload solo mode from saved progress
     const progress = loadProgress();
@@ -1115,6 +1229,57 @@
     } else {
       startRound();
     }
+  }
+
+  function applyRemoteGuess(data) {
+    if (finished) return;
+    const guess = typeof data.guess === "string" ? data.guess : "";
+    const states = Array.isArray(data.states) ? data.states : [];
+    const guessRow = typeof data.row === "number" ? data.row : row;
+    const len = activeWordLen();
+
+    for (let c = 0; c < len; c++) {
+      const letter = guess[c] || "";
+      const state = states[c] || null;
+      paintCell(guessRow, c, letter, state, false);
+      if (letter && state) upgradeKey(letter, state);
+    }
+    refreshKeyboardColors();
+
+    if (Array.isArray(data.knownLetters) && data.knownLetters.length === len) {
+      knownLetters = data.knownLetters.slice();
+    } else {
+      for (let c = 0; c < len; c++) {
+        if (states[c] === "correct" && guess[c]) knownLetters[c] = guess[c];
+      }
+    }
+
+    row = guessRow;
+
+    const remoteWon =
+      secret.length === len &&
+      states.length === len &&
+      states.length > 0 &&
+      states.every((s) => s === "correct");
+
+    if (remoteWon) {
+      if (data.secret) secret = data.secret;
+      onLose({ reason: "opponent", secretWord: secret });
+      return;
+    }
+
+    if (guessRow >= maxTries - 1) {
+      onLose({ reason: "exhausted", secretWord: secret });
+      return;
+    }
+
+    row = guessRow + 1;
+    duoTurn = myDuoRole();
+    finished = false;
+    applyDuoTurnLock();
+    seedRowFromKnown();
+    updateHud();
+    setStatus("Jij bent aan de beurt");
   }
 
   function startSolo() {
@@ -1169,13 +1334,22 @@
       if (data.type === "start" || data.type === "new-round") {
         round = data.round || round;
         if (data.maxTries) maxTries = data.maxTries;
+        if (data.secret) secret = data.secret;
+        duoTurn = "host";
         buildKeyboard();
         showScreen("play");
         startRound(data.secret);
-      } else if (data.type === "guess" && !isHost) {
-        // optional: opponent progress
+      } else if (data.type === "guess") {
+        if (data.player && data.player === myDuoRole()) return;
+        applyRemoteGuess(data);
       } else if (data.type === "result") {
-        // peer finished — local game may still continue
+        if (finished) return;
+        if (data.secret) secret = data.secret;
+        if (data.won && data.winner && data.winner !== myDuoRole()) {
+          onLose({ reason: "opponent", secretWord: secret });
+        } else if (!data.won) {
+          onLose({ reason: "exhausted", secretWord: secret });
+        }
       }
     };
     return duo;

@@ -1,5 +1,5 @@
 /* DRE@M Woordpuzzels service worker — app shell + assets offline */
-const CACHE_VERSION = "woordpuzzels-v1-2026011";
+const CACHE_VERSION = "woordpuzzels-v1-2026012";
 const SHELL = [
   "./",
   "./index.html",
