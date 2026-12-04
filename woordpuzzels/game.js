@@ -1785,6 +1785,21 @@
   document.getElementById("btn-join")?.addEventListener("click", () => {
     joinRoom().catch(() => {});
   });
+  els.duoJoinCode?.addEventListener("input", () => {
+    const el = els.duoJoinCode;
+    if (!el) return;
+    const cleaned = String(el.value || "")
+      .toUpperCase()
+      .replace(/[^A-Z0-9]/g, "")
+      .slice(0, 6);
+    if (el.value !== cleaned) el.value = cleaned;
+  });
+  els.duoJoinCode?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      joinRoom().catch(() => {});
+    }
+  });
   document.getElementById("btn-copy-code")?.addEventListener("click", async () => {
     const code = (els.duoRoomCode && els.duoRoomCode.textContent) || "";
     const clean = code.replace(/[^A-Za-z0-9]/g, "");

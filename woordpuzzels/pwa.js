@@ -6,7 +6,7 @@
   const PENDING_UPDATE_KEY = "woordpuzzels-pending-update";
   const UPDATE_RETRY_KEY = "woordpuzzels-update-retry";
   /** Versie van déze geladen build — bump bij elke feature-release */
-  const EMBEDDED_VERSION = "2026018";
+  const EMBEDDED_VERSION = "2026019";
   const UP_TO_DATE_MSG = "Spel up to date";
   const JUST_INSTALLED_MSG = "Laatste versie geïnstalleerd";
 
