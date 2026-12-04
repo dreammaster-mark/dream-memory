@@ -1159,7 +1159,13 @@
     };
     duo.onMessage = (data) => {
       if (!data || typeof data !== "object") return;
-      if (data.type === "ping") return;
+      if (
+        data.type === "ping" ||
+        data.type === "hello" ||
+        data.type === "welcome"
+      ) {
+        return;
+      }
       if (data.type === "start" || data.type === "new-round") {
         round = data.round || round;
         if (data.maxTries) maxTries = data.maxTries;
