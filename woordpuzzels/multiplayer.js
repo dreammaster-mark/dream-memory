@@ -1,6 +1,25 @@
 (() => {
   "use strict";
 
+  /**
+   * === DUO CONNECT — GOEDGEKEURD (niet wijzigen tenzij expliciet gevraagd) ===
+   * Werkt sinds 2026023/2026024 voor: PC-tabs én gsm ↔ S12.
+   *
+   * HOU DIT ZO BIJ UPDATES:
+   * 1) Zelfde browser/tabs: BroadcastChannel + localStorage (lokaal, geen ntfy).
+   * 2) Twee telefoons: ntfy via JSON long-poll stream (+ SSE bonus) op poort 443.
+   * 3) Korte poll=1 ALLEEN tijdens handshake; daarna stoppen.
+   * 4) Geen agressieve timers (turn-sync / hello / poll) — dat geeft HTTP 429
+   *    op de gratis relay en “verbinden lukt niet” op gsm.
+   * 5) Bij 429: andere NTFY_SERVERS-entry, niet harder pollen.
+   * 6) Topic-prefix / PROTOCOL_V alleen bumpen als BEIDE clients mee moeten.
+   *
+   * REGRESSIES DIE WE AL HADDEN (niet herhalen):
+   * - poll elke ~1.2s permanent → rate limit → stil falen
+   * - turn-sync elke ~0.9s → zelfde
+   * - topic wppz12 terwijl andere build op wppz11 zat → nooit connect
+   * - alleen op SSE vertrouwen op mobiel zonder long-poll fallback
+   */
   const CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
   const CODE_LEN = 6;
   const TOPIC_PREFIX = "wppz13-";
