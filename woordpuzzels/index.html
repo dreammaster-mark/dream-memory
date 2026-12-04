@@ -136,9 +136,9 @@
   <section id="screen-duo" class="screen" aria-label="Duo-modus" hidden>
     <div class="panel">
       <h2>Met twee</h2>
-      <p class="panel-text">Werkt op wifi én mobiel data. Maak een kamer, deel de 6-lettercode en laat het host-scherm open. Joinen: voer de code exact in. Jullie raden om de beurt op één gedeeld bord; wie raadt wint en begint de volgende ronde. Startlengte: je gekozen vaste lengte, of 2 bij oplopend — na 2 rondes op dezelfde lengte komt er +1 letter bij (max 8).</p>
+      <p class="panel-text">Werkt op wifi én mobiel data. Maak een kamer, deel de 6-lettercode en laat het host-scherm open. Joinen: voer de code exact in. Jullie raden om de beurt op één gedeeld bord; per beurt geldt een denktijd (standaard 30s, instelbaar). Wie raadt wint en begint de volgende ronde. Startlengte: 2 letters — na 2 wins op dezelfde lengte +1 letter (max 8).</p>
       <div class="cta-row">
-        <p class="field-note">Beide toestellen: <strong>Nu updaten</strong> tot <strong id="duo-version-hint">2026025</strong>. PC-tabs werken lokaal; gsm/S12 via internet — scherm van de host open laten.</p>
+        <p class="field-note">Beide toestellen: <strong>Nu updaten</strong> tot <strong id="duo-version-hint">2026026</strong>. PC-tabs werken lokaal; gsm/S12 via internet — scherm van de host open laten.</p>
         <button type="button" id="btn-host" class="btn btn-primary">Kamer maken</button>
         <button type="button" id="btn-join-show" class="btn btn-ghost">Joinen</button>
       </div>
@@ -187,9 +187,16 @@
           <output id="out-max-tries" for="setting-max-tries">6</output>
         </div>
       </label>
+      <label class="field">
+        <span>Duo-denktijd per beurt (seconden)</span>
+        <div class="range-row">
+          <input type="range" id="setting-duo-turn-sec" min="15" max="90" step="5" value="30" />
+          <output id="out-duo-turn-sec" for="setting-duo-turn-sec">30</output>
+        </div>
+      </label>
       <div class="field">
         <span>App-versie</span>
-        <p id="app-version-label" class="version-label">Versie 2026025</p>
+        <p id="app-version-label" class="version-label">Versie 2026026</p>
         <button type="button" id="btn-check-update" class="btn btn-ghost btn-compact">
           Controleren op update
         </button>
@@ -247,6 +254,10 @@
         <div class="stat" id="hud-duo-stat" hidden>
           <span class="stat-label">Beurt</span>
           <span id="hud-mode" class="stat-value">Jij</span>
+        </div>
+        <div class="stat" id="hud-duo-timer-stat" hidden>
+          <span class="stat-label">Tijd</span>
+          <span id="hud-duo-timer" class="stat-value">—</span>
         </div>
       </div>
     </header>

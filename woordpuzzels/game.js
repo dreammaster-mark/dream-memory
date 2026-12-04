@@ -39,6 +39,10 @@
     duoJoinError: document.getElementById("duo-join-error"),
     maxTriesRange: document.getElementById("setting-max-tries"),
     maxTriesOut: document.getElementById("out-max-tries"),
+    duoTurnSecRange: document.getElementById("setting-duo-turn-sec"),
+    duoTurnSecOut: document.getElementById("out-duo-turn-sec"),
+    hudDuoTimerStat: document.getElementById("hud-duo-timer-stat"),
+    hudDuoTimer: document.getElementById("hud-duo-timer"),
     playerBadgeStart: document.getElementById("player-badge-start"),
     startScores: document.getElementById("start-scores"),
     lengthChips: document.getElementById("length-chips"),
@@ -53,7 +57,7 @@
     btnWordlistBack: document.getElementById("btn-wordlist-back"),
   };
 
-  /** @type {{ maxTries: number }} */
+  /** @type {{ maxTries: number, duoTurnSec: number }} */
   let settings = loadSettings();
   let maxTries = settings.maxTries;
 
@@ -115,6 +119,12 @@
   let lastGuessResendAt = 0;
   /** @type {number | null} */
   let turnSyncTimer = null;
+  /** Duo think-time: epoch ms when current turn ends */
+  let duoTurnEndsAt = 0;
+  /** @type {number | null} */
+  let duoTimerInterval = null;
+  /** Prevent double timeout fire */
+  let duoTimeoutArmed = false;
 
   function myDuoRole() {
     return isHost ? "host" : "guest";
@@ -167,12 +177,172 @@
     if (mode === "duo") {
       locked = !isMyTurn();
       scheduleTurnSync();
+      // New clock whenever the turn lock is (re)applied after a move / round start
+      startDuoTurnTimer({ broadcast: isMyTurn() });
     }
   }
 
   function duoTurnStatus() {
     if (mode !== "duo" || finished) return "";
-    return isMyTurn() ? "Jij bent aan de beurt" : "Beurt van de tegenstander";
+    const left = duoTurnSecondsLeft();
+    const timeBit = left != null ? ` (${left}s)` : "";
+    return isMyTurn()
+      ? `Jij bent aan de beurt${timeBit}`
+      : `Beurt van de tegenstander${timeBit}`;
+  }
+
+  function duoTurnSecondsLeft() {
+    if (mode !== "duo" || finished || !duoTurnEndsAt) return null;
+    return Math.max(0, Math.ceil((duoTurnEndsAt - Date.now()) / 1000));
+  }
+
+  function clearDuoTurnTimer() {
+    if (duoTimerInterval != null) {
+      window.clearInterval(duoTimerInterval);
+      duoTimerInterval = null;
+    }
+    duoTurnEndsAt = 0;
+    duoTimeoutArmed = false;
+    if (els.hudDuoTimer) {
+      els.hudDuoTimer.textContent = "—";
+      els.hudDuoTimer.classList.remove("is-urgent");
+    }
+    if (els.hudDuoTimerStat) {
+      els.hudDuoTimerStat.hidden = true;
+      els.hudDuoTimerStat.setAttribute("hidden", "");
+    }
+  }
+
+  /**
+   * @param {{ endsAt?: number, broadcast?: boolean }} [opts]
+   */
+  function startDuoTurnTimer(opts) {
+    if (mode !== "duo" || finished) {
+      clearDuoTurnTimer();
+      return;
+    }
+    const sec = Math.min(90, Math.max(15, settings.duoTurnSec || 30));
+    const fromPeer = opts && typeof opts.endsAt === "number" ? opts.endsAt : 0;
+    duoTurnEndsAt =
+      fromPeer > Date.now() - 2000 ? fromPeer : Date.now() + sec * 1000;
+    duoTimeoutArmed = true;
+
+    if (els.hudDuoTimerStat) {
+      els.hudDuoTimerStat.hidden = false;
+      els.hudDuoTimerStat.removeAttribute("hidden");
+    }
+
+    if (opts && opts.broadcast && duo && isMyTurn()) {
+      duo.send({
+        type: "turn-clock",
+        endsAt: duoTurnEndsAt,
+        duoTurn,
+        round,
+        turnSec: sec,
+      });
+    }
+
+    if (duoTimerInterval != null) {
+      window.clearInterval(duoTimerInterval);
+      duoTimerInterval = null;
+    }
+    tickDuoTurnTimer();
+    duoTimerInterval = window.setInterval(() => tickDuoTurnTimer(), 250);
+  }
+
+  function tickDuoTurnTimer() {
+    if (mode !== "duo" || finished) {
+      clearDuoTurnTimer();
+      return;
+    }
+    const left = duoTurnSecondsLeft();
+    if (els.hudDuoTimerStat) {
+      els.hudDuoTimerStat.hidden = false;
+      els.hudDuoTimerStat.removeAttribute("hidden");
+    }
+    if (els.hudDuoTimer) {
+      els.hudDuoTimer.textContent = left == null ? "—" : String(left);
+      els.hudDuoTimer.classList.toggle("is-urgent", left != null && left <= 5);
+    }
+    const leftMs = duoTurnEndsAt ? duoTurnEndsAt - Date.now() : 0;
+    if (duoTimeoutArmed && isMyTurn() && leftMs <= 0) {
+      duoTimeoutArmed = false;
+      onDuoTurnTimeout();
+      return;
+    }
+    // Peer packet lost? After 1.5s past deadline, take the turn locally
+    if (
+      !isMyTurn() &&
+      !finished &&
+      duoTurnEndsAt &&
+      leftMs <= -1500 &&
+      duoTimeoutArmed
+    ) {
+      duoTimeoutArmed = false;
+      clearCurrentGuessDraft();
+      duoTurn = myDuoRole();
+      applyDuoTurnLock();
+      updateHud();
+      setStatus("Tegenstander was te laat — jij bent aan de beurt");
+    }
+  }
+
+  /** Clear unfinished letters on the current row (keep green known letters). */
+  function clearCurrentGuessDraft() {
+    const len = activeWordLen();
+    for (let i = 0; i < len; i++) {
+      if (knownLetters[i]) continue;
+      setGuessChar(i, "");
+    }
+    col = 0;
+    for (let i = 0; i < len; i++) {
+      if (!knownLetters[i]) {
+        col = i;
+        break;
+      }
+    }
+    syncCurrentRow();
+  }
+
+  function onDuoTurnTimeout() {
+    if (mode !== "duo" || finished || !isMyTurn()) return;
+    clearCurrentGuessDraft();
+    const nextTurn = otherDuoRole();
+    duoTurn = nextTurn;
+    if (duo) {
+      duo.send({
+        type: "turn-timeout",
+        nextTurn,
+        round,
+        row,
+        player: myDuoRole(),
+      });
+    }
+    applyDuoTurnLock();
+    updateHud();
+    setStatus("Tijd om! Beurt doorgegeven");
+  }
+
+  /**
+   * @param {object} data
+   */
+  function applyRemoteTurnTimeout(data) {
+    if (mode !== "duo" || finished) return;
+    if (data.round != null && !sameRound(data.round, round)) return;
+    if (data.player && data.player === myDuoRole()) return;
+    clearCurrentGuessDraft();
+    if (data.nextTurn === "host" || data.nextTurn === "guest") {
+      duoTurn = data.nextTurn;
+    } else {
+      duoTurn = myDuoRole();
+    }
+    applyDuoTurnLock();
+    updateHud();
+    setStatus(
+      isMyTurn()
+        ? "Tegenstander was te laat — jij bent aan de beurt"
+        : "Beurt van de tegenstander"
+    );
   }
 
   function clearTurnSyncTimer() {
@@ -302,9 +472,17 @@
       const value = els.hudDuo.querySelector(".stat-value") || document.getElementById("hud-mode");
       if (label) label.textContent = "Beurt";
       if (value) value.textContent = isMyTurn() ? "Jij" : "Tegenstander";
+      if (els.hudDuoTimerStat) {
+        els.hudDuoTimerStat.hidden = false;
+        els.hudDuoTimerStat.removeAttribute("hidden");
+      }
     } else {
       els.hudDuo.hidden = true;
       els.hudDuo.setAttribute("hidden", "");
+      if (els.hudDuoTimerStat) {
+        els.hudDuoTimerStat.hidden = true;
+        els.hudDuoTimerStat.setAttribute("hidden", "");
+      }
     }
   }
 
@@ -314,12 +492,18 @@
       if (raw) {
         const p = JSON.parse(raw);
         const mt = Math.min(8, Math.max(5, parseInt(p.maxTries, 10) || 6));
-        return { maxTries: mt };
+        const dts = Math.min(
+          90,
+          Math.max(15, parseInt(p.duoTurnSec, 10) || 30)
+        );
+        // snap to 5s steps
+        const duoTurnSec = Math.round(dts / 5) * 5;
+        return { maxTries: mt, duoTurnSec };
       }
     } catch {
       /* ignore */
     }
-    return { maxTries: 6 };
+    return { maxTries: 6, duoTurnSec: 30 };
   }
 
   function saveSettings() {
@@ -1129,6 +1313,8 @@
   function showResult(won, earnedPoints, opts) {
     finished = true;
     locked = true;
+    clearDuoTurnTimer();
+    clearTurnSyncTimer();
     if (!els.resultOverlay) return;
     const custom = opts && typeof opts === "object" ? opts : null;
     const answer =
@@ -1415,6 +1601,7 @@
     hideResult();
     clearTurnSyncTimer();
     clearStartRequestTimer();
+    clearDuoTurnTimer();
     if (duo) {
       duo.destroy();
       duo = null;
@@ -1462,6 +1649,7 @@
         wordLen: duoWordLen,
         duoTurn: starter,
         duoRoundsAtLen,
+        turnSec: settings.duoTurnSec,
       };
       lastHostRoundPayload = payload;
       // Same order as the last working connect build (2026015): publish then start locally.
@@ -1587,6 +1775,7 @@
     clearPendingRemoteGuesses();
     clearTurnSyncTimer();
     clearStartRequestTimer();
+    clearDuoTurnTimer();
     lastSentGuess = null;
     lastHostRoundPayload = null;
     duo = new window.WoordDuo.DuoSession();
@@ -1612,6 +1801,7 @@
           wordLen: duoWordLen,
           duoTurn: "host",
           duoRoundsAtLen: 0,
+          turnSec: settings.duoTurnSec,
         };
         lastHostRoundPayload = payload;
         duo.send(payload);
@@ -1648,10 +1838,32 @@
         handleTurnSync(data);
         return;
       }
+      if (data.type === "turn-clock") {
+        if (typeof data.turnSec === "number") {
+          settings.duoTurnSec = Math.min(
+            90,
+            Math.max(15, Math.round(data.turnSec / 5) * 5)
+          );
+        }
+        if (typeof data.endsAt === "number") {
+          startDuoTurnTimer({ endsAt: data.endsAt, broadcast: false });
+        }
+        return;
+      }
+      if (data.type === "turn-timeout") {
+        applyRemoteTurnTimeout(data);
+        return;
+      }
       if (data.type === "start" || data.type === "new-round") {
         clearStartRequestTimer();
         round = data.round != null ? Number(data.round) || round : round;
         if (data.maxTries) maxTries = data.maxTries;
+        if (typeof data.turnSec === "number") {
+          settings.duoTurnSec = Math.min(
+            90,
+            Math.max(15, Math.round(data.turnSec / 5) * 5)
+          );
+        }
         if (data.secret) secret = data.secret;
         if (data.wordLen != null) duoWordLen = clampLen(data.wordLen);
         if (data.duoTurn === "host" || data.duoTurn === "guest") {
@@ -1850,6 +2062,12 @@
   document.getElementById("btn-settings")?.addEventListener("click", () => {
     if (els.maxTriesRange) els.maxTriesRange.value = String(settings.maxTries);
     if (els.maxTriesOut) els.maxTriesOut.textContent = String(settings.maxTries);
+    if (els.duoTurnSecRange) {
+      els.duoTurnSecRange.value = String(settings.duoTurnSec || 30);
+    }
+    if (els.duoTurnSecOut) {
+      els.duoTurnSecOut.textContent = String(settings.duoTurnSec || 30);
+    }
     showScreen("settings");
   });
   document.getElementById("btn-settings-back")?.addEventListener("click", () => {
@@ -1859,11 +2077,16 @@
     const v = parseInt(els.maxTriesRange?.value || "6", 10);
     settings.maxTries = Math.min(8, Math.max(5, v || 6));
     maxTries = settings.maxTries;
+    const dts = parseInt(els.duoTurnSecRange?.value || "30", 10);
+    settings.duoTurnSec = Math.min(90, Math.max(15, Math.round((dts || 30) / 5) * 5));
     saveSettings();
     showScreen("start");
   });
   els.maxTriesRange?.addEventListener("input", () => {
     if (els.maxTriesOut) els.maxTriesOut.textContent = els.maxTriesRange.value;
+  });
+  els.duoTurnSecRange?.addEventListener("input", () => {
+    if (els.duoTurnSecOut) els.duoTurnSecOut.textContent = els.duoTurnSecRange.value;
   });
 
   document.getElementById("btn-play-home")?.addEventListener("click", () => goHome());
