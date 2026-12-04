@@ -569,13 +569,15 @@
             /* ignore */
           }
 
-          this._emitStatus("Host zoeken… laat dit scherm open");
-          this._publish({ type: "hello", role: "guest" });
-          this._pollOnce();
-          this._helloTimer = window.setInterval(() => {
-            if (this._connectedPeer || this._destroyed) return;
+          if (!this._connectedPeer) {
+            this._emitStatus("Host zoeken… laat dit scherm open");
             this._publish({ type: "hello", role: "guest" });
-          }, HELLO_MS);
+            this._pollOnce();
+            this._helloTimer = window.setInterval(() => {
+              if (this._connectedPeer || this._destroyed) return;
+              this._publish({ type: "hello", role: "guest" });
+            }, HELLO_MS);
+          }
 
           this._joinTimeout = window.setTimeout(() => {
             finishFail(
