@@ -93,9 +93,9 @@
   let isHost = false;
   /** Whose turn in duo: host starts after start / new-round */
   let duoTurn = "host";
-  /** Current duo word length (climbs after 2 completed rounds) */
-  let duoWordLen = 5;
-  /** Completed rounds at duoWordLen (wins + board exhausted) */
+  /** Current duo word length (climbs after 2 wins at current length) */
+  let duoWordLen = MIN_LEN;
+  /** Wins at duoWordLen (board-exhausted rounds without a winner do not count) */
   let duoRoundsAtLen = 0;
   /** @type {"host" | "guest" | null} */
   let duoLastWinner = null;
@@ -105,20 +105,20 @@
   }
 
   /**
-   * End a duo round: track winner and length progression.
+   * End a duo round: track winner and length progression (wins at current length only).
    * @param {{ winnerRole?: "host" | "guest" | null }} opts
    */
   function finishDuoRound(opts) {
     const winnerRole = opts && opts.winnerRole;
     if (winnerRole === "host" || winnerRole === "guest") {
       duoLastWinner = winnerRole;
+      duoRoundsAtLen += 1; // only wins count
+      if (duoRoundsAtLen >= 2) {
+        duoWordLen = Math.min(MAX_LEN, duoWordLen + 1);
+        duoRoundsAtLen = 0;
+      }
     } else if (!duoLastWinner) {
-      duoLastWinner = "host";
-    }
-    duoRoundsAtLen += 1;
-    if (duoRoundsAtLen >= 2) {
-      duoWordLen = Math.min(MAX_LEN, duoWordLen + 1);
-      duoRoundsAtLen = 0;
+      duoLastWinner = "host"; // exhausted, no winner — do NOT increment duoRoundsAtLen
     }
   }
 
@@ -127,15 +127,13 @@
       duoLastWinner === myDuoRole()
         ? "Jij begint de volgende ronde."
         : "De winnaar begint de volgende ronde.";
-    let lenHint = ` Volgende ronde: ${duoWordLen} letters.`;
+    let lenHint = "";
     if (duoWordLen >= MAX_LEN) {
-      lenHint += " Maximaal 8 letters.";
+      lenHint = ` Volgende ronde: ${duoWordLen} letters. Maximaal 8 letters.`;
     } else if (duoRoundsAtLen === 1) {
-      lenHint += ` Nog 1 ronde op deze lengte, daarna ${duoWordLen + 1} letters.`;
-    } else if (duoRoundsAtLen === 0) {
-      lenHint += " Lengte +1 na 2 rondes op deze lengte.";
+      lenHint = ` Nog 1 goed antwoord op deze lengte, daarna ${duoWordLen + 1} letters.`;
     } else {
-      lenHint += " Na 2 rondes op deze lengte: +1 letter.";
+      lenHint = ` Volgende ronde: ${duoWordLen} letters.`;
     }
     return ` ${starter}${lenHint}`;
   }
@@ -1245,7 +1243,7 @@
     duoReady = false;
     isHost = false;
     duoTurn = "host";
-    duoWordLen = 5;
+    duoWordLen = MIN_LEN;
     duoRoundsAtLen = 0;
     duoLastWinner = null;
     mode = "solo";
@@ -1366,7 +1364,7 @@
     duo.onConnected = () => {
       duoReady = true;
       if (isHost) {
-        duoWordLen = lengthMode === "auto" ? MIN_LEN : lengthMode;
+        duoWordLen = MIN_LEN; // always 2
         duoRoundsAtLen = 0;
         duoLastWinner = null;
         duoTurn = "host";
