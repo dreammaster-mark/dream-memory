@@ -6,11 +6,13 @@
   const TOPIC_PREFIX = "wppz11-";
   const PROTOCOL_V = 11;
   const NTFY_BASE = "https://ntfy.sh/";
-  const HELLO_MS = 1500;
-  const JOIN_TIMEOUT_MS = 35000;
-  const PING_INTERVAL_MS = 20000;
-  const POLL_MS = 1200;
-  const SSE_OPEN_FALLBACK_MS = 2500;
+  const HELLO_MS = 2500;
+  const JOIN_TIMEOUT_MS = 30000;
+  const PING_INTERVAL_MS = 25000;
+  /** Slow backup only when SSE looks dead — keep well under ntfy rate limits */
+  const POLL_FALLBACK_MS = 6000;
+  const LOCAL_BUS = "woordpuzzels-duo-v11";
+  const LOCAL_PREFIX = "woordpuzzels-duo-room-";
 
   function randomCode(len = CODE_LEN) {
     let s = "";
@@ -42,14 +44,15 @@
   }
 
   /**
-   * Duo session over ntfy.sh HTTPS.
-   * Receive path: JSON polling (werkt op gsm) + SSE als bonus.
-   * Publish: POST. Werkt op wifi en mobiel data (poort 443).
+   * Duo session:
+   * 1) BroadcastChannel + localStorage — same browser / two tabs (no ntfy)
+   * 2) ntfy SSE — primary path for two phones
+   * 3) rare JSON poll — only if SSE is quiet/broken (avoids 429 rate limits)
    */
   class DuoSession {
     constructor() {
       this.clientId = null;
-      this.role = null; // "host" | "guest"
+      this.role = null;
       this.roomCode = null;
       this.topic = null;
       this.onMessage = null;
@@ -63,11 +66,15 @@
       this._pollTimer = null;
       this._joinTimeout = null;
       this._destroyed = false;
-      /** @type {Set<string>} */
       this._seenIds = new Set();
       this._since = 0;
       this._pollInFlight = false;
-      this._receiveReady = false;
+      this._sseAlive = false;
+      this._lastRemoteAt = 0;
+      this._rateLimitedUntil = 0;
+      this._bc = null;
+      this._onStorage = null;
+      this._localSeq = 0;
     }
 
     _emitStatus(msg) {
@@ -102,30 +109,126 @@
         }
         this._es = null;
       }
+      this._sseAlive = false;
+    }
+
+    _closeLocalBus() {
+      if (this._bc) {
+        try {
+          this._bc.close();
+        } catch {
+          /* ignore */
+        }
+        this._bc = null;
+      }
+      if (this._onStorage) {
+        window.removeEventListener("storage", this._onStorage);
+        this._onStorage = null;
+      }
+    }
+
+    _localKey() {
+      return LOCAL_PREFIX + (this.roomCode || "");
+    }
+
+    /**
+     * Same-origin tabs: BroadcastChannel + localStorage (works without ntfy).
+     */
+    _openLocalBus() {
+      this._closeLocalBus();
+      if (!this.roomCode) return;
+
+      if (typeof BroadcastChannel !== "undefined") {
+        try {
+          this._bc = new BroadcastChannel(LOCAL_BUS);
+          this._bc.onmessage = (ev) => {
+            const msg = ev && ev.data;
+            if (!msg || msg.code !== this.roomCode) return;
+            this._handleIncoming(msg.payload, "bc-" + msg.seq);
+          };
+        } catch {
+          this._bc = null;
+        }
+      }
+
+      this._onStorage = (ev) => {
+        if (!ev || ev.key !== this._localKey()) return;
+        if (!ev.newValue) return;
+        try {
+          const wrap = JSON.parse(ev.newValue);
+          if (!wrap || wrap.code !== this.roomCode) return;
+          this._handleIncoming(wrap.payload, "ls-" + wrap.seq);
+        } catch {
+          /* ignore */
+        }
+      };
+      window.addEventListener("storage", this._onStorage);
+    }
+
+    _publishLocal(payload) {
+      if (!this.roomCode || this._destroyed) return;
+      this._localSeq += 1;
+      const wrap = {
+        code: this.roomCode,
+        seq: this._localSeq,
+        payload,
+        at: Date.now(),
+      };
+      if (this._bc) {
+        try {
+          this._bc.postMessage(wrap);
+        } catch {
+          /* ignore */
+        }
+      }
+      try {
+        localStorage.setItem(this._localKey(), JSON.stringify(wrap));
+      } catch {
+        /* ignore quota */
+      }
+    }
+
+    _rateLimited() {
+      return Date.now() < this._rateLimitedUntil;
     }
 
     /**
      * @param {object} payload
      */
-    _publish(payload) {
+    _publishRemote(payload) {
       if (!this.topic || this._destroyed || !this.clientId) return;
-      const body = Object.assign({}, payload, {
-        from: this.clientId,
-        v: PROTOCOL_V,
-      });
+      if (this._rateLimited()) return;
       const url = NTFY_BASE + this.topic;
       try {
         fetch(url, {
           method: "POST",
-          body: JSON.stringify(body),
+          body: JSON.stringify(payload),
           headers: { "Content-Type": "text/plain" },
           cache: "no-store",
-        }).catch(() => {
-          /* network blip — next hello/ping will retry */
-        });
+        })
+          .then((res) => {
+            if (res && res.status === 429) {
+              this._rateLimitedUntil = Date.now() + 20000;
+              this._emitStatus(
+                "Verbindingsdienst even vol — lokaal blijft werken, wacht 20s"
+              );
+            }
+          })
+          .catch(() => {});
       } catch {
         /* ignore */
       }
+    }
+
+    _publish(payload) {
+      if (!payload || typeof payload !== "object") return;
+      const body = Object.assign({}, payload, {
+        from: this.clientId,
+        v: PROTOCOL_V,
+      });
+      // Always fan out locally (two tabs same PC) + remotely (two phones)
+      this._publishLocal(body);
+      this._publishRemote(body);
     }
 
     _startPing() {
@@ -166,22 +269,22 @@
 
     /**
      * @param {object} data
-     * @param {string} [ntfyId]
+     * @param {string} [msgId]
      */
-    _handleIncoming(data, ntfyId) {
+    _handleIncoming(data, msgId) {
       if (this._destroyed) return;
       if (!data || typeof data !== "object") return;
       if (data.from && data.from === this.clientId) return;
 
-      if (ntfyId) {
-        if (this._seenIds.has(ntfyId)) return;
-        this._seenIds.add(ntfyId);
-        if (this._seenIds.size > 80) {
-          const keep = Array.from(this._seenIds).slice(-40);
-          this._seenIds = new Set(keep);
+      if (msgId) {
+        if (this._seenIds.has(msgId)) return;
+        this._seenIds.add(msgId);
+        if (this._seenIds.size > 100) {
+          this._seenIds = new Set(Array.from(this._seenIds).slice(-50));
         }
       }
 
+      this._lastRemoteAt = Date.now();
       const type = data.type;
 
       if (this.role === "host") {
@@ -198,7 +301,6 @@
           this._markConnected();
           return;
         }
-        // start bewijst dat de host er is, ook als welcome kwijt is
         if (type === "start" || type === "new-round") {
           this._markConnected();
           if (typeof this.onMessage === "function") this.onMessage(data);
@@ -207,18 +309,9 @@
       }
 
       if (type === "hello" || type === "welcome" || type === "ping") return;
-      if (type === "start-request") {
-        if (typeof this.onMessage === "function") this.onMessage(data);
-        return;
-      }
-
       if (typeof this.onMessage === "function") this.onMessage(data);
     }
 
-    /**
-     * Parse one ntfy envelope (SSE or JSON poll line).
-     * @param {object} envelope
-     */
     _ingestEnvelope(envelope) {
       if (!envelope || typeof envelope !== "object") return;
       if (envelope.time && Number(envelope.time) > this._since) {
@@ -236,14 +329,24 @@
       this._handleIncoming(data, envelope.id ? String(envelope.id) : undefined);
     }
 
-    /**
-     * JSON poll — betrouwbaarder op veel telefoons dan EventSource.
-     */
     async _pollOnce() {
       if (this._destroyed || !this.topic || this._pollInFlight) return;
+      if (this._rateLimited()) return;
+      // Skip poll while SSE is healthy and recently received traffic
+      if (
+        this._sseAlive &&
+        this._lastRemoteAt &&
+        Date.now() - this._lastRemoteAt < POLL_FALLBACK_MS * 2
+      ) {
+        return;
+      }
       this._pollInFlight = true;
       try {
-        const since = this._since > 0 ? this._since : Math.floor(Date.now() / 1000) - 30;
+        // ntfy accepts unix time for since= ; duration forms often return empty on poll=1
+        const since =
+          this._since > 0
+            ? this._since
+            : Math.floor(Date.now() / 1000) - 120;
         const url =
           NTFY_BASE +
           this.topic +
@@ -252,116 +355,110 @@
         const res = await fetch(url, {
           method: "GET",
           cache: "no-store",
-          headers: { Accept: "application/x-ndjson, application/json, text/plain" },
         });
+        if (res.status === 429) {
+          this._rateLimitedUntil = Date.now() + 20000;
+          this._emitStatus(
+            "Te veel verkeer naar de relay — even wachten (20s)"
+          );
+          return;
+        }
         if (!res.ok) return;
         const text = await res.text();
         if (!text || !String(text).trim()) return;
-        const lines = String(text).split(/\r?\n/);
-        for (const line of lines) {
+        for (const line of String(text).split(/\r?\n/)) {
           const trimmed = line.trim();
           if (!trimmed) continue;
-          let envelope;
           try {
-            envelope = JSON.parse(trimmed);
+            this._ingestEnvelope(JSON.parse(trimmed));
           } catch {
-            continue;
+            /* ignore */
           }
-          this._ingestEnvelope(envelope);
         }
       } catch {
-        /* ignore blips */
+        /* ignore */
       } finally {
         this._pollInFlight = false;
       }
     }
 
-    _startPolling() {
+    _startFallbackPoll() {
       if (this._pollTimer != null) return;
-      this._pollOnce();
       this._pollTimer = window.setInterval(() => {
         this._pollOnce();
-      }, POLL_MS);
+      }, POLL_FALLBACK_MS);
     }
 
     /**
-     * SSE is optioneel. Hangt nooit: na timeout gaan we door met polling.
+     * Open SSE (primary). Never block forever — resolve quickly and keep SSE in background.
      * @returns {Promise<void>}
      */
     _openReceive() {
       return new Promise((resolve) => {
-        if (!this.topic) {
-          resolve();
-          return;
-        }
+        this._openLocalBus();
+        this._startFallbackPoll();
 
         let settled = false;
         const done = () => {
           if (settled) return;
           settled = true;
-          this._receiveReady = true;
-          this._startPolling();
           resolve();
         };
 
-        // Altijd polling — ook als SSE werkt
-        const fallbackTimer = window.setTimeout(done, SSE_OPEN_FALLBACK_MS);
+        // Don't wait long — local bus already works; SSE is bonus for phones
+        const fallbackTimer = window.setTimeout(done, 800);
 
-        if (typeof EventSource === "undefined") {
+        if (!this.topic || typeof EventSource === "undefined") {
           window.clearTimeout(fallbackTimer);
           done();
           return;
         }
 
-        const url = NTFY_BASE + this.topic + "/sse";
         let es;
         try {
-          es = new EventSource(url);
+          es = new EventSource(NTFY_BASE + this.topic + "/sse");
         } catch {
           window.clearTimeout(fallbackTimer);
           done();
           return;
         }
-
         this._es = es;
 
         es.onopen = () => {
+          this._sseAlive = true;
           window.clearTimeout(fallbackTimer);
           done();
         };
 
         es.onmessage = (ev) => {
           if (this._destroyed) return;
-          let envelope;
+          this._sseAlive = true;
           try {
-            envelope = JSON.parse(String(ev.data || ""));
+            this._ingestEnvelope(JSON.parse(String(ev.data || "")));
           } catch {
-            return;
+            /* ignore */
           }
-          this._ingestEnvelope(envelope);
         };
 
         es.onerror = () => {
           if (this._destroyed) return;
-          // Laat EventSource reconnecten; polling blijft de backup
+          this._sseAlive = false;
           if (this._connectedPeer) {
-            this._emitStatus("Verbinding herstellen…");
+            this._emitStatus("Netwerk haperde — opnieuw proberen…");
           }
-          // Als open nooit kwam, fallback-timer lost resolve al op
+          // Trigger one backup poll
+          this._pollOnce();
         };
       });
     }
 
-    /**
-     * Host: create room, open receive, hello until guest joins.
-     * @returns {Promise<string>} room code
-     */
     host() {
       return new Promise(async (resolve, reject) => {
         this.destroy();
         this._destroyed = false;
         this._seenIds = new Set();
         this._since = Math.floor(Date.now() / 1000) - 5;
+        this._rateLimitedUntil = 0;
         this.role = "host";
         this._connectedPeer = false;
         this.clientId = randomClientId();
@@ -383,7 +480,6 @@
           this._helloTimer = window.setInterval(() => {
             if (this._connectedPeer || this._destroyed) return;
             this._publish({ type: "hello", role: "host" });
-            this._pollOnce();
           }, HELLO_MS);
 
           resolve(code);
@@ -398,11 +494,6 @@
       });
     }
 
-    /**
-     * Guest: join room by code.
-     * @param {string} code
-     * @returns {Promise<string>}
-     */
     join(code) {
       const clean = normalizeCode(code);
       if (clean.length !== CODE_LEN) {
@@ -415,7 +506,8 @@
         this.destroy();
         this._destroyed = false;
         this._seenIds = new Set();
-        this._since = Math.floor(Date.now() / 1000) - 60;
+        this._since = Math.floor(Date.now() / 1000) - 120;
+        this._rateLimitedUntil = 0;
         this.role = "guest";
         this._connectedPeer = false;
         this.clientId = randomClientId();
@@ -464,19 +556,31 @@
             return;
           }
 
+          // Catch host hello already sitting in localStorage from other tab
+          try {
+            const raw = localStorage.getItem(this._localKey());
+            if (raw) {
+              const wrap = JSON.parse(raw);
+              if (wrap && wrap.code === this.roomCode && wrap.payload) {
+                this._handleIncoming(wrap.payload, "ls-boot-" + wrap.seq);
+              }
+            }
+          } catch {
+            /* ignore */
+          }
+
           this._emitStatus("Host zoeken… laat dit scherm open");
           this._publish({ type: "hello", role: "guest" });
           this._pollOnce();
           this._helloTimer = window.setInterval(() => {
             if (this._connectedPeer || this._destroyed) return;
             this._publish({ type: "hello", role: "guest" });
-            this._pollOnce();
           }, HELLO_MS);
 
           this._joinTimeout = window.setTimeout(() => {
             finishFail(
               new Error(
-                "Host niet gevonden. Check: 1) host-scherm blijft open 2) dezelfde versie 3) allebei internet (wifi of 4G)."
+                "Host niet gevonden. Zorg dat de host open blijft, jullie dezelfde versie hebben, en probeer opnieuw over 20 seconden (relay-limiet)."
               )
             );
           }, JOIN_TIMEOUT_MS);
@@ -484,9 +588,7 @@
           finishFail(
             err instanceof Error
               ? err
-              : new Error(
-                  "Verbinden mislukt. Check je internet en probeer opnieuw."
-                )
+              : new Error("Verbinden mislukt. Check je internet.")
           );
         }
       });
@@ -500,9 +602,16 @@
     destroy() {
       this._destroyed = true;
       this._connectedPeer = false;
-      this._receiveReady = false;
       this._clearTimers();
       this._closeEventSource();
+      this._closeLocalBus();
+      if (this.roomCode) {
+        try {
+          localStorage.removeItem(LOCAL_PREFIX + this.roomCode);
+        } catch {
+          /* ignore */
+        }
+      }
       this.role = null;
       this.roomCode = null;
       this.topic = null;

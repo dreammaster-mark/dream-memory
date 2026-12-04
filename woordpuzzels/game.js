@@ -197,8 +197,9 @@
       if (secret && secret.length) return; // already have a word
       duo.send({ type: "start-request", role: "guest" });
       setStatus("Nog wachten op het woord van de host…");
+      // Rare retry only — avoid hammering the relay
       scheduleGuestStartRequest();
-    }, 2500);
+    }, 8000);
   }
 
   function sameRound(a, b) {
