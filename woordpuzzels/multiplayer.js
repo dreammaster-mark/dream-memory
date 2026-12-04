@@ -93,25 +93,32 @@
 
     /**
      * Publish payload to ntfy topic via HTTPS POST.
+     * Awaits the POST so callers can order new-round before the next guess.
      * @param {object} payload
+     * @returns {Promise<boolean>} true if the POST was accepted
      */
     _publish(payload) {
-      if (!this.topic || this._destroyed || !this.clientId) return;
+      if (!this.topic || this._destroyed || !this.clientId) {
+        return Promise.resolve(false);
+      }
       const body = Object.assign({}, payload, {
         from: this.clientId,
         v: PROTOCOL_V,
       });
       const url = NTFY_BASE + this.topic;
       try {
-        fetch(url, {
+        return fetch(url, {
           method: "POST",
           body: JSON.stringify(body),
           headers: { "Content-Type": "text/plain" },
-        }).catch(() => {
-          /* network blip — next hello/ping will retry */
-        });
+        })
+          .then((res) => Boolean(res && res.ok))
+          .catch(() => {
+            /* network blip — next hello/ping will retry */
+            return false;
+          });
       } catch {
-        /* ignore */
+        return Promise.resolve(false);
       }
     }
 
@@ -367,9 +374,13 @@
       });
     }
 
+    /**
+     * @param {object} data
+     * @returns {Promise<boolean>}
+     */
     send(data) {
-      if (!data || typeof data !== "object") return;
-      this._publish(data);
+      if (!data || typeof data !== "object") return Promise.resolve(false);
+      return this._publish(data);
     }
 
     destroy() {

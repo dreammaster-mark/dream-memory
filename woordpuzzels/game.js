@@ -99,8 +99,16 @@
   let duoRoundsAtLen = 0;
   /** @type {"host" | "guest" | null} */
   let duoLastWinner = null;
-  /** Guess that arrived while finished / before new-round applied */
-  let pendingRemoteGuess = null;
+  /** Guesses that arrived while finished / before new-round applied */
+  /** @type {object[]} */
+  let pendingRemoteGuesses = [];
+  /** Last guess we sent this round — resent if peer still waits on us */
+  /** @type {object | null} */
+  let lastSentGuess = null;
+  /** @type {number} */
+  let lastGuessResendAt = 0;
+  /** @type {number | null} */
+  let turnSyncTimer = null;
 
   function myDuoRole() {
     return isHost ? "host" : "guest";
@@ -152,12 +160,110 @@
     if (finished) return;
     if (mode === "duo") {
       locked = !isMyTurn();
+      scheduleTurnSync();
     }
   }
 
   function duoTurnStatus() {
     if (mode !== "duo" || finished) return "";
     return isMyTurn() ? "Jij bent aan de beurt" : "Beurt van de tegenstander";
+  }
+
+  function clearTurnSyncTimer() {
+    if (turnSyncTimer != null) {
+      window.clearTimeout(turnSyncTimer);
+      turnSyncTimer = null;
+    }
+  }
+
+  function sameRound(a, b) {
+    if (a == null || b == null) return a == null && b == null;
+    return Number(a) === Number(b);
+  }
+
+  function clearPendingRemoteGuesses() {
+    pendingRemoteGuesses = [];
+  }
+
+  function queuePendingRemoteGuess(data) {
+    if (!data || typeof data !== "object") return;
+    pendingRemoteGuesses.push(data);
+    // Keep a short queue; drop oldest if peer floods
+    if (pendingRemoteGuesses.length > 6) {
+      pendingRemoteGuesses.shift();
+    }
+  }
+
+  function flushPendingRemoteGuesses() {
+    if (!pendingRemoteGuesses.length) return;
+    const queued = pendingRemoteGuesses.slice();
+    pendingRemoteGuesses = [];
+    for (const pending of queued) {
+      if (pending.round == null || sameRound(pending.round, round)) {
+        applyRemoteGuess(pending);
+      } else if (Number(pending.round) > Number(round)) {
+        // Still ahead of us — keep for a later new-round
+        queuePendingRemoteGuess(pending);
+      }
+    }
+  }
+
+  function sendTurnSync() {
+    if (mode !== "duo" || !duo || finished || !duoReady) return;
+    duo.send({
+      type: "turn-sync",
+      round,
+      row,
+      duoTurn,
+      role: myDuoRole(),
+      wordLen: (secret && secret.length) || duoWordLen,
+    });
+  }
+
+  /** While waiting on the opponent, announce our view so a lost guess can be resent. */
+  function scheduleTurnSync() {
+    clearTurnSyncTimer();
+    if (mode !== "duo" || !duo || finished || isMyTurn()) return;
+    turnSyncTimer = window.setTimeout(() => {
+      turnSyncTimer = null;
+      sendTurnSync();
+      // Keep healing until the turn flips back to us
+      if (mode === "duo" && !finished && !isMyTurn()) {
+        scheduleTurnSync();
+      }
+    }, 900);
+  }
+
+  /**
+   * Peer says they are still waiting on us — resend our last guess for this round.
+   * @param {object} data
+   */
+  function handleTurnSync(data) {
+    if (!data || mode !== "duo" || finished) return;
+    if (!sameRound(data.round, round)) return;
+    const peerRole = data.role === "host" || data.role === "guest" ? data.role : null;
+    const peerTurn =
+      data.duoTurn === "host" || data.duoTurn === "guest" ? data.duoTurn : null;
+    if (!peerRole || !peerTurn) return;
+
+    // Peer thinks it is still my turn, but I already moved → guess was lost
+    if (peerTurn === myDuoRole() && !isMyTurn() && lastSentGuess) {
+      if (sameRound(lastSentGuess.round, round)) {
+        const now = Date.now();
+        if (now - lastGuessResendAt > 1600) {
+          lastGuessResendAt = now;
+          duo.send(Object.assign({}, lastSentGuess));
+        }
+      }
+      return;
+    }
+
+    // Peer is ahead on rows with an authoritative nextTurn — adopt their board progress via resync ask
+    const peerRow = typeof data.row === "number" ? data.row : -1;
+    if (peerTurn === myDuoRole() && isMyTurn() && peerRow > row) {
+      // Peer already painted further; ask them to resend by echoing turn-sync
+      sendTurnSync();
+    }
   }
 
   function updateDuoTurnHud() {
@@ -961,17 +1067,13 @@
     }
     hideResult();
     if (mode === "duo") {
+      lastSentGuess = null;
+      lastGuessResendAt = 0;
       setStatus(duoTurnStatus());
     } else {
       setStatus(`Typ een Nederlands woord van ${len} letters`);
     }
-    if (pendingRemoteGuess) {
-      const pending = pendingRemoteGuess;
-      pendingRemoteGuess = null;
-      if (pending.round == null || pending.round === round) {
-        applyRemoteGuess(pending);
-      }
-    }
+    flushPendingRemoteGuesses();
   }
 
   /**
@@ -1133,7 +1235,7 @@
 
     const nextTurn = otherDuoRole();
     if (mode === "duo" && duo) {
-      duo.send({
+      const payload = {
         type: "guess",
         guess,
         states,
@@ -1143,10 +1245,14 @@
         round,
         wordLen: secret.length,
         nextTurn,
-      });
+      };
+      lastSentGuess = payload;
+      lastGuessResendAt = 0;
+      duo.send(payload);
     }
 
     if (won) {
+      clearTurnSyncTimer();
       onWin();
       if (mode === "duo" && duo) {
         duo.send({ type: "result", won: true, winner: myDuoRole(), secret });
@@ -1155,6 +1261,7 @@
     }
 
     if (row >= maxTries - 1) {
+      clearTurnSyncTimer();
       onLose({ reason: "exhausted", secretWord: secret });
       if (mode === "duo" && duo) {
         duo.send({ type: "result", won: false, secret });
@@ -1169,6 +1276,8 @@
       applyDuoTurnLock();
       updateHud();
       setStatus(duoTurnStatus());
+      // Tell peer our authoritative turn immediately (heals lost-guess deadlock)
+      sendTurnSync();
     } else {
       updateHud();
       setStatus("");
@@ -1249,6 +1358,7 @@
 
   function goHome() {
     hideResult();
+    clearTurnSyncTimer();
     if (duo) {
       duo.destroy();
       duo = null;
@@ -1259,7 +1369,8 @@
     duoWordLen = MIN_LEN;
     duoRoundsAtLen = 0;
     duoLastWinner = null;
-    pendingRemoteGuess = null;
+    clearPendingRemoteGuesses();
+    lastSentGuess = null;
     mode = "solo";
     // Reload solo mode from saved progress
     const progress = loadProgress();
@@ -1284,7 +1395,14 @@
       round++;
       const next = pickSecret(duoWordLen);
       duoTurn = starter;
-      duo.send({
+      lastSentGuess = null;
+      clearTurnSyncTimer();
+      // Lock until new-round is posted — first guess must not overtake it on ntfy
+      locked = true;
+      finished = false;
+      hideResult();
+      setStatus("Nieuwe ronde starten…");
+      const payload = {
         type: "new-round",
         secret: next,
         round,
@@ -1292,8 +1410,13 @@
         wordLen: duoWordLen,
         duoTurn: starter,
         duoRoundsAtLen,
+      };
+      const startedRound = round;
+      Promise.resolve(duo.send(payload)).finally(() => {
+        if (mode !== "duo" || !duo) return;
+        if (round !== startedRound) return;
+        startRound(next);
       });
-      startRound(next);
     } else {
       round++;
       startRound();
@@ -1302,27 +1425,39 @@
 
   function applyRemoteGuess(data) {
     if (finished) {
-      if (data.round != null && data.round !== round) {
-        if (data.round > round) {
-          pendingRemoteGuess = data;
+      if (data.round != null && !sameRound(data.round, round)) {
+        if (Number(data.round) > Number(round)) {
+          queuePendingRemoteGuess(data);
         }
         // data.round < round → ignore stale
         return;
       }
-      pendingRemoteGuess = data;
+      queuePendingRemoteGuess(data);
       return;
     }
-    if (data.round != null && data.round !== round) {
-      if (data.round > round) {
-        pendingRemoteGuess = data;
+    if (data.round != null && !sameRound(data.round, round)) {
+      if (Number(data.round) > Number(round)) {
+        queuePendingRemoteGuess(data);
       }
       // data.round < round → ignore stale
       return;
     }
+
     const guess = typeof data.guess === "string" ? data.guess : "";
     const states = Array.isArray(data.states) ? data.states : [];
     const guessRow = typeof data.row === "number" ? data.row : row;
     const len = (secret && secret.length) || data.wordLen || activeWordLen();
+
+    // Ignore duplicate / stale row (e.g. resent guess we already applied)
+    if (guessRow < row) {
+      if (data.nextTurn === "host" || data.nextTurn === "guest") {
+        duoTurn = data.nextTurn;
+        applyDuoTurnLock();
+        updateHud();
+        setStatus(duoTurnStatus());
+      }
+      return;
+    }
 
     for (let c = 0; c < len; c++) {
       const letter = guess[c] || "";
@@ -1349,12 +1484,14 @@
       states.every((s) => s === "correct");
 
     if (remoteWon) {
+      clearTurnSyncTimer();
       if (data.secret) secret = data.secret;
       onLose({ reason: "opponent", secretWord: secret });
       return;
     }
 
     if (guessRow >= maxTries - 1) {
+      clearTurnSyncTimer();
       onLose({ reason: "exhausted", secretWord: secret });
       return;
     }
@@ -1391,7 +1528,9 @@
   function ensureDuo() {
     if (!window.WoordDuo) throw new Error("Duo-module ontbreekt");
     if (duo) duo.destroy();
-    pendingRemoteGuess = null;
+    clearPendingRemoteGuesses();
+    clearTurnSyncTimer();
+    lastSentGuess = null;
     duo = new window.WoordDuo.DuoSession();
     duo.onStatus = (msg) => {
       if (els.duoHostStatus) els.duoHostStatus.textContent = msg;
@@ -1403,23 +1542,30 @@
         duoWordLen = MIN_LEN; // always 2
         duoRoundsAtLen = 0;
         duoLastWinner = null;
-        pendingRemoteGuess = null;
+        clearPendingRemoteGuesses();
+        lastSentGuess = null;
         duoTurn = "host";
         const s = pickSecret(duoWordLen);
-        duo.send({
-          type: "start",
-          secret: s,
-          round: 1,
-          maxTries,
-          wordLen: duoWordLen,
-          duoTurn: "host",
-          duoRoundsAtLen: 0,
-        });
         round = 1;
         maxTries = settings.maxTries;
+        locked = true;
         buildKeyboard();
         showScreen("play");
-        startRound(s);
+        setStatus("Nieuwe ronde starten…");
+        Promise.resolve(
+          duo.send({
+            type: "start",
+            secret: s,
+            round: 1,
+            maxTries,
+            wordLen: duoWordLen,
+            duoTurn: "host",
+            duoRoundsAtLen: 0,
+          })
+        ).finally(() => {
+          if (mode !== "duo" || !duo || !isHost) return;
+          startRound(s);
+        });
       }
     };
     duo.onDisconnected = () => {
@@ -1435,8 +1581,12 @@
       ) {
         return;
       }
+      if (data.type === "turn-sync") {
+        handleTurnSync(data);
+        return;
+      }
       if (data.type === "start" || data.type === "new-round") {
-        round = data.round || round;
+        round = data.round != null ? Number(data.round) || round : round;
         if (data.maxTries) maxTries = data.maxTries;
         if (data.secret) secret = data.secret;
         if (data.wordLen != null) duoWordLen = clampLen(data.wordLen);
@@ -1448,6 +1598,7 @@
         if (typeof data.duoRoundsAtLen === "number") {
           duoRoundsAtLen = Math.max(0, data.duoRoundsAtLen | 0);
         }
+        lastSentGuess = null;
         buildKeyboard();
         showScreen("play");
         startRound(data.secret);
