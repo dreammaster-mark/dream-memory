@@ -96,11 +96,17 @@
   let duo = null;
   let duoReady = false;
   let isHost = false;
-  /** Last start/new-round payload host can resent if guest missed it */
+  /** Last start/new-round payload — either side can resent if peer missed it */
   /** @type {object | null} */
-  let lastHostRoundPayload = null;
+  let lastRoundPayload = null;
   /** @type {number | null} */
   let startRequestTimer = null;
+  /** Non-winner waiting for winner to press Volgend woord / new-round */
+  let waitingForWinnerRound = false;
+  /** @type {number | null} */
+  let roundRequestTimer = null;
+  /** @type {number | null} */
+  let roundResendTimer = null;
   /** Whose turn in duo: host starts after start / new-round */
   let duoTurn = "host";
   /** Current duo word length (climbs after 2 wins at current length) */
@@ -359,6 +365,20 @@
     }
   }
 
+  function clearRoundRequestTimer() {
+    if (roundRequestTimer != null) {
+      window.clearTimeout(roundRequestTimer);
+      roundRequestTimer = null;
+    }
+  }
+
+  function clearRoundResendTimer() {
+    if (roundResendTimer != null) {
+      window.clearTimeout(roundResendTimer);
+      roundResendTimer = null;
+    }
+  }
+
   function scheduleGuestStartRequest() {
     clearStartRequestTimer();
     if (mode !== "duo" || isHost || !duo) return;
@@ -371,6 +391,55 @@
       // Rare retry only — avoid hammering the relay
       scheduleGuestStartRequest();
     }, 8000);
+  }
+
+  /** Non-winner: ask whoever started the next round to resent new-round. */
+  function scheduleRoundRequest() {
+    clearRoundRequestTimer();
+    if (mode !== "duo" || !duo || !waitingForWinnerRound) return;
+    roundRequestTimer = window.setTimeout(() => {
+      roundRequestTimer = null;
+      if (mode !== "duo" || !duo || !waitingForWinnerRound || !finished) return;
+      duo.send({
+        type: "round-request",
+        role: myDuoRole(),
+        round,
+        wordLen: duoWordLen,
+      });
+      setStatus("Wachten tot de winnaar de volgende ronde start…");
+      scheduleRoundRequest();
+    }, 5000);
+  }
+
+  function beginWaitingForWinnerRound() {
+    waitingForWinnerRound = true;
+    clearDuoTurnTimer();
+    if (els.resultTitle) els.resultTitle.textContent = "Even geduld";
+    if (els.resultDetail) {
+      els.resultDetail.textContent =
+        "De winnaar start de volgende ronde. Dit venster sluit automatisch zodra die begint.";
+    }
+    if (els.resultOverlay) {
+      els.resultOverlay.hidden = false;
+      els.resultOverlay.removeAttribute("hidden");
+    }
+    const nextBtn = document.getElementById("btn-result-next");
+    if (nextBtn) {
+      nextBtn.textContent = "Wachten…";
+      nextBtn.disabled = true;
+    }
+    setStatus("Wachten tot de winnaar de volgende ronde start…");
+    scheduleRoundRequest();
+  }
+
+  function clearWaitingForWinnerRound() {
+    waitingForWinnerRound = false;
+    clearRoundRequestTimer();
+    const nextBtn = document.getElementById("btn-result-next");
+    if (nextBtn) {
+      nextBtn.textContent = "Volgend woord";
+      nextBtn.disabled = false;
+    }
   }
 
   function sameRound(a, b) {
@@ -1277,6 +1346,7 @@
       els.btnPlayNext.setAttribute("hidden", "");
     }
     hideResult();
+    clearWaitingForWinnerRound();
     if (mode === "duo") {
       lastSentGuess = null;
       lastGuessResendAt = 0;
@@ -1601,7 +1671,10 @@
     hideResult();
     clearTurnSyncTimer();
     clearStartRequestTimer();
+    clearRoundRequestTimer();
+    clearRoundResendTimer();
     clearDuoTurnTimer();
+    clearWaitingForWinnerRound();
     if (duo) {
       duo.destroy();
       duo = null;
@@ -1614,7 +1687,7 @@
     duoLastWinner = null;
     clearPendingRemoteGuesses();
     lastSentGuess = null;
-    lastHostRoundPayload = null;
+    lastRoundPayload = null;
     mode = "solo";
     // Reload solo mode from saved progress
     const progress = loadProgress();
@@ -1632,10 +1705,11 @@
     if (mode === "duo" && duo) {
       const starter = duoLastWinner || "host";
       if (myDuoRole() !== starter) {
-        setStatus("De winnaar start de volgende ronde");
-        hideResult();
+        // Do not hide into a dead finished board — wait visibly and request resent
+        beginWaitingForWinnerRound();
         return;
       }
+      clearWaitingForWinnerRound();
       round++;
       const next = pickSecret(duoWordLen);
       duoTurn = starter;
@@ -1650,13 +1724,20 @@
         duoTurn: starter,
         duoRoundsAtLen,
         turnSec: settings.duoTurnSec,
+        starter,
       };
-      lastHostRoundPayload = payload;
-      // Same order as the last working connect build (2026015): publish then start locally.
-      // A short lock reduces guess-before-new-round races without touching the handshake.
+      lastRoundPayload = payload;
+      // Publish then start locally; one delayed resent heals lost new-round on phones
       duo.send(payload);
       startRound(next);
       locked = true;
+      clearRoundResendTimer();
+      roundResendTimer = window.setTimeout(() => {
+        roundResendTimer = null;
+        if (mode !== "duo" || !duo || !lastRoundPayload) return;
+        if (lastRoundPayload.round !== round) return;
+        duo.send(Object.assign({}, lastRoundPayload));
+      }, 2200);
       window.setTimeout(() => {
         if (mode !== "duo" || finished) return;
         applyDuoTurnLock();
@@ -1775,9 +1856,12 @@
     clearPendingRemoteGuesses();
     clearTurnSyncTimer();
     clearStartRequestTimer();
+    clearRoundRequestTimer();
+    clearRoundResendTimer();
     clearDuoTurnTimer();
+    clearWaitingForWinnerRound();
     lastSentGuess = null;
-    lastHostRoundPayload = null;
+    lastRoundPayload = null;
     duo = new window.WoordDuo.DuoSession();
     duo.onStatus = (msg) => {
       if (els.duoHostStatus) els.duoHostStatus.textContent = msg;
@@ -1802,8 +1886,9 @@
           duoTurn: "host",
           duoRoundsAtLen: 0,
           turnSec: settings.duoTurnSec,
+          starter: "host",
         };
-        lastHostRoundPayload = payload;
+        lastRoundPayload = payload;
         duo.send(payload);
         round = 1;
         maxTries = settings.maxTries;
@@ -1828,9 +1913,10 @@
       ) {
         return;
       }
-      if (data.type === "start-request") {
-        if (isHost && lastHostRoundPayload && duo) {
-          duo.send(Object.assign({}, lastHostRoundPayload));
+      if (data.type === "start-request" || data.type === "round-request") {
+        // Whoever last started a round can resent (host OR winning guest)
+        if (lastRoundPayload && duo) {
+          duo.send(Object.assign({}, lastRoundPayload));
         }
         return;
       }
@@ -1856,6 +1942,8 @@
       }
       if (data.type === "start" || data.type === "new-round") {
         clearStartRequestTimer();
+        clearRoundRequestTimer();
+        clearWaitingForWinnerRound();
         round = data.round != null ? Number(data.round) || round : round;
         if (data.maxTries) maxTries = data.maxTries;
         if (typeof data.turnSec === "number") {
@@ -1868,12 +1956,29 @@
         if (data.wordLen != null) duoWordLen = clampLen(data.wordLen);
         if (data.duoTurn === "host" || data.duoTurn === "guest") {
           duoTurn = data.duoTurn;
+        } else if (data.starter === "host" || data.starter === "guest") {
+          duoTurn = data.starter;
         } else {
           duoTurn = "host";
+        }
+        if (data.starter === "host" || data.starter === "guest") {
+          duoLastWinner = data.starter;
         }
         if (typeof data.duoRoundsAtLen === "number") {
           duoRoundsAtLen = Math.max(0, data.duoRoundsAtLen | 0);
         }
+        // Remember payload so we can resent if the peer asks again
+        lastRoundPayload = {
+          type: data.type,
+          secret: data.secret,
+          round: data.round,
+          maxTries: data.maxTries || maxTries,
+          wordLen: data.wordLen != null ? data.wordLen : duoWordLen,
+          duoTurn: duoTurn,
+          duoRoundsAtLen,
+          turnSec: settings.duoTurnSec,
+          starter: data.starter || duoTurn,
+        };
         lastSentGuess = null;
         buildKeyboard();
         showScreen("play");
