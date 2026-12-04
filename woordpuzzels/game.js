@@ -247,18 +247,18 @@
     });
   }
 
-  /** While waiting on the opponent, announce our view so a lost guess can be resent. */
+  /** While waiting on the opponent, rarely announce our view so a lost guess can be resent.
+   * Keep this sparse — frequent syncs hit the free internet relay rate limit on phones. */
   function scheduleTurnSync() {
     clearTurnSyncTimer();
     if (mode !== "duo" || !duo || finished || isMyTurn()) return;
     turnSyncTimer = window.setTimeout(() => {
       turnSyncTimer = null;
       sendTurnSync();
-      // Keep healing until the turn flips back to us
       if (mode === "duo" && !finished && !isMyTurn()) {
         scheduleTurnSync();
       }
-    }, 900);
+    }, 8000);
   }
 
   /**
