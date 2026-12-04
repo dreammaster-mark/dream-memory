@@ -3,16 +3,12 @@
 
   const CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
   const CODE_LEN = 6;
-  const TOPIC_PREFIX = "woordpuzzels/v10/room/";
-  const CONNECT_TIMEOUT_MS = 10000;
-  const JOIN_TIMEOUT_MS = 20000;
-  const HOST_HELLO_MS = 3000;
-  const GUEST_HELLO_MS = 2000;
+  const TOPIC_PREFIX = "wppz11-";
+  const PROTOCOL_V = 11;
+  const NTFY_BASE = "https://ntfy.sh/";
+  const HELLO_MS = 2000;
+  const JOIN_TIMEOUT_MS = 25000;
   const PING_INTERVAL_MS = 20000;
-  const BROKERS = [
-    "wss://broker.emqx.io:8084/mqtt",
-    "wss://broker.hivemq.com:8884/mqtt",
-  ];
 
   function randomCode(len = CODE_LEN) {
     let s = "";
@@ -44,11 +40,11 @@
   }
 
   /**
-   * MQTT pub/sub duo session over a public WebSocket broker.
+   * Duo session over ntfy.sh HTTPS (POST + EventSource SSE).
+   * Works on WiFi and mobile data (port 443).
    */
   class DuoSession {
     constructor() {
-      this.client = null;
       this.clientId = null;
       this.role = null; // "host" | "guest"
       this.roomCode = null;
@@ -57,12 +53,12 @@
       this.onStatus = null;
       this.onConnected = null;
       this.onDisconnected = null;
+      this._es = null;
       this._connectedPeer = false;
       this._helloTimer = null;
       this._pingTimer = null;
       this._joinTimeout = null;
       this._destroyed = false;
-      this._brokerUrl = null;
     }
 
     _emitStatus(msg) {
@@ -84,13 +80,35 @@
       }
     }
 
+    _closeEventSource() {
+      if (this._es) {
+        try {
+          this._es.close();
+        } catch {
+          /* ignore */
+        }
+        this._es = null;
+      }
+    }
+
+    /**
+     * Publish payload to ntfy topic via HTTPS POST.
+     * @param {object} payload
+     */
     _publish(payload) {
-      if (!this.client || !this.topic || !this.client.connected) return;
-      const body = Object.assign({}, payload, { from: this.clientId });
+      if (!this.topic || this._destroyed || !this.clientId) return;
+      const body = Object.assign({}, payload, {
+        from: this.clientId,
+        v: PROTOCOL_V,
+      });
+      const url = NTFY_BASE + this.topic;
       try {
-        this.client.publish(this.topic, JSON.stringify(body), {
-          qos: 1,
-          retain: false,
+        fetch(url, {
+          method: "POST",
+          body: JSON.stringify(body),
+          headers: { "Content-Type": "text/plain" },
+        }).catch(() => {
+          /* network blip — next hello/ping will retry */
         });
       } catch {
         /* ignore */
@@ -110,7 +128,6 @@
     _markConnected() {
       if (this._connectedPeer || this._destroyed) return false;
       this._connectedPeer = true;
-      // Guest: one last hello so the host can complete the handshake
       if (this.role === "guest") {
         this._publish({ type: "hello", role: "guest" });
       }
@@ -124,14 +141,8 @@
       return true;
     }
 
-    _handleIncoming(raw) {
+    _handleIncoming(data) {
       if (this._destroyed) return;
-      let data;
-      try {
-        data = JSON.parse(String(raw));
-      } catch {
-        return;
-      }
       if (!data || typeof data !== "object") return;
       if (data.from && data.from === this.clientId) return;
 
@@ -158,132 +169,83 @@
       if (typeof this.onMessage === "function") this.onMessage(data);
     }
 
-    _wireClient(client) {
-      this.client = client;
-      client.on("message", (_topic, payload) => {
-        this._handleIncoming(payload);
-      });
-      client.on("close", () => {
-        if (this._destroyed) return;
-        this._clearTimers();
-        if (this._connectedPeer) {
-          this._emitStatus("Verbinding verbroken");
-          if (typeof this.onDisconnected === "function") this.onDisconnected();
-        }
-      });
-      client.on("error", () => {
-        if (!this._destroyed) this._emitStatus("Verbindingsfout");
-      });
-    }
-
     /**
-     * Connect to the first reachable public MQTT broker.
-     * @returns {Promise<import("mqtt").MqttClient>}
+     * Open ntfy SSE subscription. Resolves when EventSource is open.
+     * @returns {Promise<void>}
      */
-    _connectMqtt() {
-      if (typeof mqtt === "undefined" || typeof mqtt.connect !== "function") {
-        return Promise.reject(new Error("MQTT-bibliotheek niet geladen"));
-      }
-
-      const tryBroker = (index) =>
-        new Promise((resolve, reject) => {
-          if (this._destroyed) {
-            reject(new Error("Sessie gestopt"));
-            return;
-          }
-          if (index >= BROKERS.length) {
-            reject(
-              new Error(
-                "Geen MQTT-broker bereikbaar. Check je internet en probeer opnieuw."
-              )
-            );
-            return;
-          }
-
-          const url = BROKERS[index];
-          this._emitStatus(
-            index === 0
-              ? "Verbinden met broker…"
-              : "Andere broker proberen…"
-          );
-
-          let settled = false;
-          const clientId = this.clientId || randomClientId();
-          this.clientId = clientId;
-
-          let client;
-          try {
-            client = mqtt.connect(url, {
-              clientId,
-              clean: true,
-              connectTimeout: CONNECT_TIMEOUT_MS,
-              reconnectPeriod: 0,
-              protocolVersion: 4,
-            });
-          } catch (err) {
-            window.setTimeout(() => {
-              tryBroker(index + 1).then(resolve, reject);
-            }, 0);
-            return;
-          }
-
-          const timer = window.setTimeout(() => {
-            if (settled) return;
-            settled = true;
-            try {
-              client.end(true);
-            } catch {
-              /* ignore */
-            }
-            tryBroker(index + 1).then(resolve, reject);
-          }, CONNECT_TIMEOUT_MS);
-
-          client.on("connect", () => {
-            if (settled || this._destroyed) return;
-            settled = true;
-            window.clearTimeout(timer);
-            this._brokerUrl = url;
-            resolve(client);
-          });
-
-          client.on("error", () => {
-            if (settled) return;
-            settled = true;
-            window.clearTimeout(timer);
-            try {
-              client.end(true);
-            } catch {
-              /* ignore */
-            }
-            tryBroker(index + 1).then(resolve, reject);
-          });
-        });
-
-      return tryBroker(0);
-    }
-
-    _subscribeRoom() {
+    _openSse() {
       return new Promise((resolve, reject) => {
-        if (!this.client || !this.topic) {
-          reject(new Error("Geen MQTT-verbinding"));
+        if (!this.topic) {
+          reject(new Error("Geen topic"));
           return;
         }
-        this.client.subscribe(this.topic, { qos: 1 }, (err) => {
-          if (err) {
-            reject(
-              new Error(
-                "Kamer abonneren mislukt. Probeer opnieuw."
-              )
-            );
+        if (typeof EventSource === "undefined") {
+          reject(new Error("EventSource niet beschikbaar in deze browser"));
+          return;
+        }
+
+        const url = NTFY_BASE + this.topic + "/sse";
+        let opened = false;
+        let es;
+
+        try {
+          es = new EventSource(url);
+        } catch (err) {
+          reject(
+            err instanceof Error
+              ? err
+              : new Error("SSE openen mislukt")
+          );
+          return;
+        }
+
+        this._es = es;
+
+        es.onopen = () => {
+          if (this._destroyed) return;
+          if (!opened) {
+            opened = true;
+            resolve();
+          }
+        };
+
+        es.onmessage = (ev) => {
+          if (this._destroyed) return;
+          let envelope;
+          try {
+            envelope = JSON.parse(String(ev.data || ""));
+          } catch {
             return;
           }
-          resolve();
-        });
+          if (!envelope || typeof envelope !== "object") return;
+          // ntfy SSE: only handle event === "message"
+          if (envelope.event !== "message") return;
+          const raw = envelope.message;
+          if (raw == null) return;
+          let data;
+          try {
+            data =
+              typeof raw === "string" ? JSON.parse(raw) : raw;
+          } catch {
+            return;
+          }
+          this._handleIncoming(data);
+        };
+
+        es.onerror = () => {
+          if (this._destroyed) return;
+          // EventSource auto-reconnects; surface a soft warning only
+          this._emitStatus("Verbinding herstellen…");
+          if (!opened) {
+            // Still waiting for first open — keep waiting; do not reject yet
+            // (join has its own timeout)
+          }
+        };
       });
     }
 
     /**
-     * Host: create room, subscribe, wait for guest hello.
+     * Host: create room, open SSE, hello until guest joins.
      * @returns {Promise<string>} room code
      */
     host() {
@@ -299,18 +261,8 @@
         this.topic = roomTopic(code);
 
         try {
-          const client = await this._connectMqtt();
-          if (this._destroyed) {
-            try {
-              client.end(true);
-            } catch {
-              /* ignore */
-            }
-            reject(new Error("Sessie gestopt"));
-            return;
-          }
-          this._wireClient(client);
-          await this._subscribeRoom();
+          this._emitStatus("Kamer maken…");
+          await this._openSse();
           if (this._destroyed) {
             reject(new Error("Sessie gestopt"));
             return;
@@ -321,17 +273,15 @@
           this._helloTimer = window.setInterval(() => {
             if (this._connectedPeer || this._destroyed) return;
             this._publish({ type: "hello", role: "host" });
-          }, HOST_HELLO_MS);
+          }, HELLO_MS);
 
           resolve(code);
         } catch (err) {
-          this._destroyClientOnly();
+          this.destroy();
           reject(
             err instanceof Error
               ? err
-              : new Error(
-                  "Geen MQTT-broker bereikbaar. Check je internet en probeer opnieuw."
-                )
+              : new Error("Kamer maken mislukt. Check je internet.")
           );
         }
       });
@@ -364,8 +314,7 @@
         const finishFail = (err) => {
           if (settled || this._destroyed) return;
           settled = true;
-          this._clearTimers();
-          this._destroyClientOnly();
+          this.destroy();
           reject(err instanceof Error ? err : new Error(String(err)));
         };
 
@@ -379,7 +328,6 @@
           resolve(clean);
         };
 
-        // Wrap onConnected so join() resolves when peer handshake completes
         const userOnConnected = this.onConnected;
         this.onConnected = () => {
           if (typeof userOnConnected === "function") userOnConnected();
@@ -387,34 +335,23 @@
         };
 
         try {
-          const client = await this._connectMqtt();
-          if (this._destroyed) {
-            try {
-              client.end(true);
-            } catch {
-              /* ignore */
-            }
-            finishFail(new Error("Sessie gestopt"));
-            return;
-          }
-          this._wireClient(client);
-          await this._subscribeRoom();
+          this._emitStatus("Verbinden…");
+          await this._openSse();
           if (this._destroyed) {
             finishFail(new Error("Sessie gestopt"));
             return;
           }
 
-          this._emitStatus("Verbinden…");
           this._publish({ type: "hello", role: "guest" });
           this._helloTimer = window.setInterval(() => {
             if (this._connectedPeer || this._destroyed) return;
             this._publish({ type: "hello", role: "guest" });
-          }, GUEST_HELLO_MS);
+          }, HELLO_MS);
 
           this._joinTimeout = window.setTimeout(() => {
             finishFail(
               new Error(
-                "Host niet gevonden. Check de code en of de host nog wacht."
+                "Host niet gevonden. Zorg dat de host online blijft en jullie beide internet hebben (wifi of mobiel)."
               )
             );
           }, JOIN_TIMEOUT_MS);
@@ -423,7 +360,7 @@
             err instanceof Error
               ? err
               : new Error(
-                  "Geen MQTT-broker bereikbaar. Check je internet en probeer opnieuw."
+                  "Verbinden mislukt. Check je internet en probeer opnieuw."
                 )
           );
         }
@@ -435,30 +372,17 @@
       this._publish(data);
     }
 
-    _destroyClientOnly() {
-      this._clearTimers();
-      const client = this.client;
-      this.client = null;
-      if (client) {
-        try {
-          client.end(true);
-        } catch {
-          /* ignore */
-        }
-      }
-    }
-
     destroy() {
       this._destroyed = true;
       this._connectedPeer = false;
-      this._destroyClientOnly();
+      this._clearTimers();
+      this._closeEventSource();
       this.role = null;
       this.roomCode = null;
       this.topic = null;
       this.clientId = null;
-      this._brokerUrl = null;
     }
   }
 
-  window.WoordDuo = { DuoSession, randomCode, BROKERS, TOPIC_PREFIX };
+  window.WoordDuo = { DuoSession, randomCode, TOPIC_PREFIX, PROTOCOL_V };
 })();
