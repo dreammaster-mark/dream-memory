@@ -4,7 +4,8 @@
   /**
    * === DUO CONNECT — GOEDGEKEURD (niet wijzigen tenzij expliciet gevraagd) ===
    * Werkt sinds 2026023/2026024 voor: PC-tabs én gsm ↔ S12.
-   * 2026029: vaste ntfy-server (geen failover-split), joiner wacht op startwoord.
+   * 2026030: dual-relay (publish+listen op ALLE ntfy-servers) — geen gesplitste
+   *          failover meer, wél redundantie als één relay 429 geeft.
    *
    * HOU DIT ZO BIJ UPDATES:
    * 1) Zelfde browser/tabs: BroadcastChannel + localStorage (lokaal, geen ntfy).
@@ -12,9 +13,8 @@
    * 3) Korte poll=1 ALLEEN tijdens handshake; daarna stoppen.
    * 4) Geen agressieve timers (turn-sync / hello / poll) — dat geeft HTTP 429
    *    op de gratis relay en “verbinden lukt niet” op gsm.
-   * 5) Bij 429: BACKOFF op dezelfde server — NOOIT van server wisselen
-   *    (failover liet host/guest op andere relays belanden → host bleef op code,
-   *    joiner zag enkel toetsenbord zonder startwoord).
+   * 5) Bij 429: BACKOFF op die ene server; blijf de andere gebruiken.
+   *    NOOIT “kies één server en roteer per toestel” (dat splitste host/guest).
    * 6) Topic-prefix / PROTOCOL_V alleen bumpen als BEIDE clients mee moeten.
    *
    * REGRESSIES DIE WE AL HADDEN (niet herhalen):
@@ -22,19 +22,20 @@
    * - turn-sync elke ~0.9s → zelfde
    * - topic wppz12 terwijl andere build op wppz11 zat → nooit connect
    * - alleen op SSE vertrouwen op mobiel zonder long-poll fallback
-   * - ntfy-server failover per toestel → gesplitste relays
+   * - per-toestel ntfy failover → host op code / joiner enkel alfabet
+   * - alleen ntfy.sh zonder backup → join faalt als die relay vol zit
    */
   const CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
   const CODE_LEN = 6;
   const TOPIC_PREFIX = "wppz13-";
   const PROTOCOL_V = 13;
-  /** Single public relay — both phones MUST use the same host */
-  const NTFY_BASE = "https://ntfy.sh/";
-  const HELLO_MS = 2200;
-  const JOIN_TIMEOUT_MS = 40000;
+  /** Alle relays — elke peer POST én LUISTERT op allemaal (geen split) */
+  const NTFY_SERVERS = ["https://ntfy.sh/", "https://ntfy.adminforge.de/"];
+  const HELLO_MS = 2800;
+  const JOIN_TIMEOUT_MS = 45000;
   const PING_INTERVAL_MS = 20000;
   /** Short poll only during handshake (until connected) */
-  const HANDSHAKE_POLL_MS = 2500;
+  const HANDSHAKE_POLL_MS = 2800;
   const LOCAL_BUS = "woordpuzzels-duo-v13";
   const LOCAL_PREFIX = "woordpuzzels-duo-room-v13-";
 
@@ -80,7 +81,7 @@
       this.onStatus = null;
       this.onConnected = null;
       this.onDisconnected = null;
-      this._es = null;
+      this._esList = [];
       this._connectedPeer = false;
       this._helloTimer = null;
       this._pingTimer = null;
@@ -92,22 +93,32 @@
       this._pollInFlight = false;
       this._sseAlive = false;
       this._streamAlive = false;
-      this._lastRemoteAt = 0;
-      this._rateLimitedUntil = 0;
+      /** @type {Record<string, number>} */
+      this._rateLimitedUntil = {};
       this._bc = null;
       this._onStorage = null;
       this._localSeq = 0;
-      this._streamAbort = null;
-      this._streamLoop = 0;
+      /** @type {AbortController[]} */
+      this._streamAborts = [];
+      this._streamEpoch = 0;
     }
 
-    _ntfyBase() {
-      return NTFY_BASE;
+    _servers() {
+      return NTFY_SERVERS;
     }
 
-    _noteRateLimit() {
-      this._rateLimitedUntil = Date.now() + 12000;
-      this._emitStatus("Relay even vol — 12s wachten, scherm open laten…");
+    _serverLimited(base) {
+      return Date.now() < (this._rateLimitedUntil[base] || 0);
+    }
+
+    _noteRateLimit(base) {
+      this._rateLimitedUntil[base] = Date.now() + 12000;
+      const anyOpen = this._servers().some((b) => !this._serverLimited(b));
+      this._emitStatus(
+        anyOpen
+          ? "Eén relay even vol — andere blijft actief…"
+          : "Relay even vol — 12s wachten, scherm open laten…"
+      );
     }
 
     _emitStatus(msg) {
@@ -134,26 +145,27 @@
     }
 
     _closeEventSource() {
-      if (this._es) {
+      for (const es of this._esList) {
         try {
-          this._es.close();
+          es.close();
         } catch {
           /* ignore */
         }
-        this._es = null;
       }
+      this._esList = [];
       this._sseAlive = false;
     }
 
     _stopStream() {
-      if (this._streamAbort) {
+      this._streamEpoch += 1;
+      for (const ac of this._streamAborts) {
         try {
-          this._streamAbort.abort();
+          ac.abort();
         } catch {
           /* ignore */
         }
-        this._streamAbort = null;
       }
+      this._streamAborts = [];
       this._streamAlive = false;
     }
 
@@ -230,31 +242,30 @@
       }
     }
 
-    _rateLimited() {
-      return Date.now() < this._rateLimitedUntil;
-    }
-
     _publishRemote(payload) {
       if (!this.topic || this._destroyed || !this.clientId) return;
-      if (this._rateLimited()) return;
-      const url = this._ntfyBase() + this.topic;
-      try {
-        fetch(url, {
-          method: "POST",
-          body: JSON.stringify(payload),
-          headers: { "Content-Type": "text/plain" },
-          cache: "no-store",
-        })
-          .then((res) => {
-            if (res && res.status === 429) {
-              this._noteRateLimit();
-            }
+      const body = JSON.stringify(payload);
+      for (const base of this._servers()) {
+        if (this._serverLimited(base)) continue;
+        const url = base + this.topic;
+        try {
+          fetch(url, {
+            method: "POST",
+            body,
+            headers: { "Content-Type": "text/plain" },
+            cache: "no-store",
           })
-          .catch(() => {
-            /* transient — hello/ping will retry */
-          });
-      } catch {
-        /* ignore */
+            .then((res) => {
+              if (res && res.status === 429) {
+                this._noteRateLimit(base);
+              }
+            })
+            .catch(() => {
+              /* transient — hello/ping will retry */
+            });
+        } catch {
+          /* ignore */
+        }
       }
     }
 
@@ -405,61 +416,77 @@
       );
     }
 
-    /** One-shot poll during handshake */
+    /** One-shot poll during handshake — every non-limited relay */
     async _pollOnce() {
       if (this._destroyed || !this.topic || this._pollInFlight) return;
-      if (this._rateLimited()) return;
       this._pollInFlight = true;
       try {
         const since =
           this._since > 0
             ? this._since
             : Math.floor(Date.now() / 1000) - 180;
-        const url =
-          this._ntfyBase() +
-          this.topic +
-          "/json?poll=1&since=" +
-          encodeURIComponent(String(since));
-        const res = await fetch(url, { method: "GET", cache: "no-store" });
-        if (res.status === 429) {
-          this._noteRateLimit();
-          return;
-        }
-        if (!res.ok) return;
-        const text = await res.text();
-        if (!text || !String(text).trim()) return;
-        for (const line of String(text).split(/\r?\n/)) {
-          const trimmed = line.trim();
-          if (!trimmed) continue;
-          try {
-            this._ingestEnvelope(JSON.parse(trimmed), "remote");
-          } catch {
-            /* ignore */
-          }
-        }
-      } catch {
-        /* ignore */
+        await Promise.all(
+          this._servers().map(async (base) => {
+            if (this._destroyed || this._connectedPeer) return;
+            if (this._serverLimited(base)) return;
+            try {
+              const url =
+                base +
+                this.topic +
+                "/json?poll=1&since=" +
+                encodeURIComponent(String(since));
+              const res = await fetch(url, {
+                method: "GET",
+                cache: "no-store",
+              });
+              if (res.status === 429) {
+                this._noteRateLimit(base);
+                return;
+              }
+              if (!res.ok) return;
+              const text = await res.text();
+              if (!text || !String(text).trim()) return;
+              for (const line of String(text).split(/\r?\n/)) {
+                const trimmed = line.trim();
+                if (!trimmed) continue;
+                try {
+                  this._ingestEnvelope(JSON.parse(trimmed), "remote");
+                } catch {
+                  /* ignore */
+                }
+              }
+            } catch {
+              /* ignore */
+            }
+          })
+        );
       } finally {
         this._pollInFlight = false;
       }
     }
 
     /**
-     * Long-lived JSON stream — primary remote receive for phones
-     * (fetch streaming; more reliable than EventSource on many mobile browsers).
+     * Long-lived JSON stream per relay — primary remote receive for phones.
      */
-    async _runJsonStream(loopId) {
+    async _runJsonStreamOn(base, epoch) {
       if (this._destroyed || !this.topic) return;
-      if (loopId !== this._streamLoop) return;
+      if (epoch !== this._streamEpoch) return;
+      if (this._serverLimited(base)) {
+        window.setTimeout(
+          () => this._runJsonStreamOn(base, this._streamEpoch),
+          2000
+        );
+        return;
+      }
 
-      this._stopStream();
-      const ac = typeof AbortController !== "undefined" ? new AbortController() : null;
-      this._streamAbort = ac;
+      const ac =
+        typeof AbortController !== "undefined" ? new AbortController() : null;
+      if (ac) this._streamAborts.push(ac);
 
       const since =
-        this._since > 0 ? this._since : Math.floor(Date.now() / 1000) - 30;
+        this._since > 0 ? this._since : Math.floor(Date.now() / 1000) - 120;
       const url =
-        this._ntfyBase() +
+        base +
         this.topic +
         "/json?since=" +
         encodeURIComponent(String(since));
@@ -470,14 +497,20 @@
           cache: "no-store",
           signal: ac ? ac.signal : undefined,
         });
-        if (this._destroyed || loopId !== this._streamLoop) return;
+        if (this._destroyed || epoch !== this._streamEpoch) return;
         if (res.status === 429) {
-          this._noteRateLimit();
-          window.setTimeout(() => this._runJsonStream(this._streamLoop), 1500);
+          this._noteRateLimit(base);
+          window.setTimeout(
+            () => this._runJsonStreamOn(base, this._streamEpoch),
+            2000
+          );
           return;
         }
         if (!res.ok || !res.body) {
-          window.setTimeout(() => this._runJsonStream(this._streamLoop), 2000);
+          window.setTimeout(
+            () => this._runJsonStreamOn(base, this._streamEpoch),
+            2000
+          );
           return;
         }
 
@@ -486,7 +519,7 @@
         const decoder = new TextDecoder();
         let buffer = "";
 
-        while (!this._destroyed && loopId === this._streamLoop) {
+        while (!this._destroyed && epoch === this._streamEpoch) {
           const { done, value } = await reader.read();
           if (done) break;
           buffer += decoder.decode(value, { stream: true });
@@ -504,45 +537,51 @@
         }
       } catch (err) {
         if (this._destroyed || (ac && ac.signal.aborted)) return;
-        this._streamAlive = false;
       }
 
-      this._streamAlive = false;
-      if (!this._destroyed && loopId === this._streamLoop) {
-        window.setTimeout(() => this._runJsonStream(this._streamLoop), 1500);
+      if (!this._destroyed && epoch === this._streamEpoch) {
+        window.setTimeout(
+          () => this._runJsonStreamOn(base, this._streamEpoch),
+          1500
+        );
       }
     }
 
     _restartStream() {
-      this._streamLoop += 1;
-      this._runJsonStream(this._streamLoop);
+      this._stopStream();
+      const epoch = this._streamEpoch;
+      for (const base of this._servers()) {
+        this._runJsonStreamOn(base, epoch);
+      }
     }
 
     _openSse() {
       this._closeEventSource();
       if (!this.topic || typeof EventSource === "undefined") return;
-      let es;
-      try {
-        es = new EventSource(this._ntfyBase() + this.topic + "/sse");
-      } catch {
-        return;
-      }
-      this._es = es;
-      es.onopen = () => {
-        this._sseAlive = true;
-      };
-      es.onmessage = (ev) => {
-        if (this._destroyed) return;
-        this._sseAlive = true;
+      for (const base of this._servers()) {
+        let es;
         try {
-          this._ingestEnvelope(JSON.parse(String(ev.data || "")), "remote");
+          es = new EventSource(base + this.topic + "/sse");
         } catch {
-          /* ignore */
+          continue;
         }
-      };
-      es.onerror = () => {
-        this._sseAlive = false;
-      };
+        this._esList.push(es);
+        es.onopen = () => {
+          this._sseAlive = true;
+        };
+        es.onmessage = (ev) => {
+          if (this._destroyed) return;
+          this._sseAlive = true;
+          try {
+            this._ingestEnvelope(JSON.parse(String(ev.data || "")), "remote");
+          } catch {
+            /* ignore */
+          }
+        };
+        es.onerror = () => {
+          /* keep others */
+        };
+      }
     }
 
     /**
@@ -564,8 +603,9 @@
         this.destroy();
         this._destroyed = false;
         this._seenIds = new Set();
-        this._since = Math.floor(Date.now() / 1000) - 5;
-        this._rateLimitedUntil = 0;
+        // Look back enough to catch a guest hello that landed while we spun up
+        this._since = Math.floor(Date.now() / 1000) - 120;
+        this._rateLimitedUntil = {};
         this.role = "host";
         this._connectedPeer = false;
         this.clientId = randomClientId();
@@ -616,7 +656,7 @@
         this._destroyed = false;
         this._seenIds = new Set();
         this._since = Math.floor(Date.now() / 1000) - 180;
-        this._rateLimitedUntil = 0;
+        this._rateLimitedUntil = {};
         this.role = "guest";
         this._connectedPeer = false;
         this.clientId = randomClientId();
@@ -717,7 +757,6 @@
     destroy() {
       this._destroyed = true;
       this._connectedPeer = false;
-      this._streamLoop += 1;
       this._clearTimers();
       this._stopStream();
       this._closeEventSource();
@@ -735,6 +774,7 @@
       this.clientId = null;
       this._seenIds = new Set();
       this._pollInFlight = false;
+      this._rateLimitedUntil = {};
     }
   }
 
@@ -743,6 +783,6 @@
     randomCode,
     TOPIC_PREFIX,
     PROTOCOL_V,
-    NTFY_BASE,
+    NTFY_SERVERS,
   };
 })();
