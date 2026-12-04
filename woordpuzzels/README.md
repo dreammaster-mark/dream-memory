@@ -3,7 +3,7 @@
 Lingo-achtige woordpuzzels (HTML/CSS/JS PWA). Live:
 https://dreammaster-mark.github.io/dream-memory/woordpuzzels/
 
-Versie **2026009** — duo multiplayer met TURN/STUN en duidelijkere join-fouten; woordenlijst bewerken (rood = weglaten, Opslaan houdt de rest); geen namen, afkortingen of Romeinse cijfers als oplossing/poging; kies vaste lengte 2–8 of oplopend; scores per lengte (en apart voor oplopend); overige onbekende lettercombinaties tellen nog als poging (foute letters rood); groene letters blijven op de volgende rij (klassiek Lingo); login blijft bewaard. Duo gebruikt je vaste lengte, of 5 bij oplopend (PeerJS).
+Versie **2026013** — duo: winnaar start de volgende ronde; na 2 voltooide rondes op dezelfde lengte → +1 letter (max 8). Startlengte: vaste keuze of 2 bij oplopend. Solo ongewijzigd.
 
 ```bash
 # vanuit deze map

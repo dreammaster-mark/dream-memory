@@ -7,7 +7,6 @@
   const NAME_MAX = 10;
   const MIN_LEN = 2;
   const MAX_LEN = 8;
-  const DUO_WORD_LEN = 5;
   const SCORE_KEYS = ["2", "3", "4", "5", "6", "7", "8", "auto"];
   const KB_ROWS = ["QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM"];
 
@@ -94,9 +93,51 @@
   let isHost = false;
   /** Whose turn in duo: host starts after start / new-round */
   let duoTurn = "host";
+  /** Current duo word length (climbs after 2 completed rounds) */
+  let duoWordLen = 5;
+  /** Completed rounds at duoWordLen (wins + board exhausted) */
+  let duoRoundsAtLen = 0;
+  /** @type {"host" | "guest" | null} */
+  let duoLastWinner = null;
 
   function myDuoRole() {
     return isHost ? "host" : "guest";
+  }
+
+  /**
+   * End a duo round: track winner and length progression.
+   * @param {{ winnerRole?: "host" | "guest" | null }} opts
+   */
+  function finishDuoRound(opts) {
+    const winnerRole = opts && opts.winnerRole;
+    if (winnerRole === "host" || winnerRole === "guest") {
+      duoLastWinner = winnerRole;
+    } else if (!duoLastWinner) {
+      duoLastWinner = "host";
+    }
+    duoRoundsAtLen += 1;
+    if (duoRoundsAtLen >= 2) {
+      duoWordLen = Math.min(MAX_LEN, duoWordLen + 1);
+      duoRoundsAtLen = 0;
+    }
+  }
+
+  function duoResultHint() {
+    const starter =
+      duoLastWinner === myDuoRole()
+        ? "Jij begint de volgende ronde."
+        : "De winnaar begint de volgende ronde.";
+    let lenHint = ` Volgende ronde: ${duoWordLen} letters.`;
+    if (duoWordLen >= MAX_LEN) {
+      lenHint += " Maximaal 8 letters.";
+    } else if (duoRoundsAtLen === 1) {
+      lenHint += ` Nog 1 ronde op deze lengte, daarna ${duoWordLen + 1} letters.`;
+    } else if (duoRoundsAtLen === 0) {
+      lenHint += " Lengte +1 na 2 rondes op deze lengte.";
+    } else {
+      lenHint += " Na 2 rondes op deze lengte: +1 letter.";
+    }
+    return ` ${starter}${lenHint}`;
   }
 
   function isMyTurn() {
@@ -285,7 +326,7 @@
   }
 
   function lengthModeLabel() {
-    if (mode === "duo") return `Vast ${activeWordLen()}`;
+    if (mode === "duo") return `${activeWordLen()} letters`;
     return lengthMode === "auto" ? "Oplopend" : `Vast ${lengthMode}`;
   }
 
@@ -485,9 +526,7 @@
     if (mode === "duo") {
       // Guest/host: prefer length of the shared secret when present
       if (optSecret && String(optSecret).length) return clampLen(String(optSecret).length);
-      // Duo: selected fixed length, or 5 when oplopend is selected
-      if (lengthMode === "auto") return DUO_WORD_LEN;
-      return lengthMode;
+      return clampLen(duoWordLen);
     }
     if (lengthMode === "auto") return progressiveLen;
     return lengthMode;
@@ -908,7 +947,6 @@
     keyState = {};
     finished = false;
     if (mode === "duo") {
-      duoTurn = "host";
       applyDuoTurnLock();
     } else {
       locked = false;
@@ -991,9 +1029,10 @@
       saveProgress();
     }
     if (mode === "duo") {
+      finishDuoRound({ winnerRole: myDuoRole() });
       showResult(true, pts, {
         title: "Gewonnen!",
-        detail: "Je raadde het woord.",
+        detail: `Je raadde het woord.${duoResultHint()}`,
       });
     } else {
       showResult(true, pts);
@@ -1011,14 +1050,16 @@
     if (mode === "duo") {
       const word = (opts && opts.secretWord) || secret;
       if (opts && opts.reason === "opponent") {
+        finishDuoRound({ winnerRole: otherDuoRole() });
         showResult(false, 0, {
           title: "Verloren",
-          detail: `Verloren — tegenstander raadde ${word}.`,
+          detail: `Verloren — tegenstander raadde ${word}.${duoResultHint()}`,
         });
       } else {
+        finishDuoRound({ winnerRole: null });
         showResult(false, 0, {
           title: "Verloren",
-          detail: `Niemand raadde het woord: ${word}`,
+          detail: `Niemand raadde het woord: ${word}.${duoResultHint()}`,
         });
       }
     } else {
@@ -1204,6 +1245,9 @@
     duoReady = false;
     isHost = false;
     duoTurn = "host";
+    duoWordLen = 5;
+    duoRoundsAtLen = 0;
+    duoLastWinner = null;
     mode = "solo";
     // Reload solo mode from saved progress
     const progress = loadProgress();
@@ -1218,15 +1262,28 @@
   }
 
   function nextWord() {
-    round++;
-    if (mode === "duo" && duo && isHost) {
-      const next = pickSecret(activeWordLen());
-      duo.send({ type: "new-round", secret: next, round, maxTries });
+    if (mode === "duo" && duo) {
+      const starter = duoLastWinner || "host";
+      if (myDuoRole() !== starter) {
+        setStatus("De winnaar start de volgende ronde");
+        hideResult();
+        return;
+      }
+      round++;
+      const next = pickSecret(duoWordLen);
+      duoTurn = starter;
+      duo.send({
+        type: "new-round",
+        secret: next,
+        round,
+        maxTries,
+        wordLen: duoWordLen,
+        duoTurn: starter,
+        duoRoundsAtLen,
+      });
       startRound(next);
-    } else if (mode === "duo" && !isHost) {
-      setStatus("Wachten op host voor volgend woord…");
-      hideResult();
     } else {
+      round++;
       startRound();
     }
   }
@@ -1309,8 +1366,20 @@
     duo.onConnected = () => {
       duoReady = true;
       if (isHost) {
-        const s = pickSecret(activeWordLen());
-        duo.send({ type: "start", secret: s, round: 1, maxTries });
+        duoWordLen = lengthMode === "auto" ? MIN_LEN : lengthMode;
+        duoRoundsAtLen = 0;
+        duoLastWinner = null;
+        duoTurn = "host";
+        const s = pickSecret(duoWordLen);
+        duo.send({
+          type: "start",
+          secret: s,
+          round: 1,
+          maxTries,
+          wordLen: duoWordLen,
+          duoTurn: "host",
+          duoRoundsAtLen: 0,
+        });
         round = 1;
         maxTries = settings.maxTries;
         buildKeyboard();
@@ -1335,7 +1404,15 @@
         round = data.round || round;
         if (data.maxTries) maxTries = data.maxTries;
         if (data.secret) secret = data.secret;
-        duoTurn = "host";
+        if (data.wordLen != null) duoWordLen = clampLen(data.wordLen);
+        if (data.duoTurn === "host" || data.duoTurn === "guest") {
+          duoTurn = data.duoTurn;
+        } else {
+          duoTurn = "host";
+        }
+        if (typeof data.duoRoundsAtLen === "number") {
+          duoRoundsAtLen = Math.max(0, data.duoRoundsAtLen | 0);
+        }
         buildKeyboard();
         showScreen("play");
         startRound(data.secret);
