@@ -123,6 +123,9 @@
   let lastSentGuess = null;
   /** @type {number} */
   let lastGuessResendAt = 0;
+  /** Dedup remote guesses (dual-relay can deliver the same guess twice) */
+  /** @type {Set<string>} */
+  let appliedGuessKeys = new Set();
   /** @type {number | null} */
   let turnSyncTimer = null;
   /** Duo think-time: epoch ms when current turn ends */
@@ -279,12 +282,29 @@
     }
 
     if (opts && opts.broadcast && duo) {
+      // Bundle board repair: turn-clock alone used to unlock the peer without
+      // the guess packet → correct letters never appeared for the other player.
+      const lg = lastSentGuess;
+      const includeGuess =
+        lg &&
+        sameRound(lg.round, round) &&
+        lg.nextTurn === duoTurn;
       duo.send({
         type: "turn-clock",
         endsAt: duoTurnEndsAt,
         duoTurn,
         round,
         turnSec: sec,
+        knownLetters: knownLetters.map((ch) => (ch ? String(ch) : null)),
+        row,
+        lastGuess: includeGuess
+          ? {
+              guess: lg.guess,
+              states: lg.states,
+              row: lg.row,
+              player: lg.player,
+            }
+          : null,
       });
     }
 
@@ -374,6 +394,7 @@
         player: myDuoRole(),
         endsAt,
         turnSec: sec,
+        knownLetters: knownLetters.map((ch) => (ch ? String(ch) : null)),
       });
     }
     passDuoTurn(nextTurn, { reason: "timeout", endsAt, fromPeer: false });
@@ -388,6 +409,7 @@
     if (data.round != null && !sameRound(data.round, round)) return;
     if (data.player && data.player === myDuoRole()) return;
     clearCurrentGuessDraft();
+    applyPeerBoardRepair(data);
     const next =
       data.nextTurn === "host" || data.nextTurn === "guest"
         ? data.nextTurn
@@ -1431,6 +1453,7 @@
     if (mode === "duo") {
       lastSentGuess = null;
       lastGuessResendAt = 0;
+      appliedGuessKeys = new Set();
       setStatus(duoTurnStatus());
     } else {
       setStatus(`Typ een Nederlands woord van ${len} letters`);
@@ -1633,7 +1656,7 @@
         guess,
         states,
         row,
-        knownLetters: knownLetters.slice(),
+        knownLetters: knownLetters.map((ch) => (ch ? String(ch) : null)),
         player: myDuoRole(),
         round,
         wordLen: secret.length,
@@ -1669,7 +1692,9 @@
     row++;
     seedRowFromKnown();
     if (mode === "duo") {
-      // Wrong answer → other player + full timer reset
+      // Wrong answer → other player + full timer reset.
+      // turn-clock broadcast includes lastGuess + knownLetters so the peer
+      // still gets green letters even if the guess packet was dropped.
       passDuoTurn(nextTurn, { reason: "wrong-guess", endsAt: turnEndsAt });
       setStatus(duoTurnStatus());
       sendTurnSync();
@@ -1834,6 +1859,56 @@
     }
   }
 
+  /**
+   * Repair board from a peer turn-clock / guess bundle so correct letters
+   * still appear if the original guess packet was lost or delayed.
+   * @param {object} data
+   */
+  function applyPeerBoardRepair(data) {
+    if (!data || mode !== "duo" || finished) return;
+    if (data.round != null && !sameRound(data.round, round)) return;
+    const len = (secret && secret.length) || data.wordLen || activeWordLen();
+    if (!len) return;
+
+    const repair = data.lastGuess;
+    if (
+      repair &&
+      typeof repair.guess === "string" &&
+      typeof repair.row === "number"
+    ) {
+      const key = `${round}:${repair.row}:${repair.player || ""}:${repair.guess}`;
+      if (!appliedGuessKeys.has(key)) {
+        appliedGuessKeys.add(key);
+        const states = Array.isArray(repair.states) ? repair.states : [];
+        for (let c = 0; c < len; c++) {
+          const letter = repair.guess[c] || "";
+          const state = states[c] || null;
+          paintCell(repair.row, c, letter, state, false);
+          if (letter && state) upgradeKey(letter, state);
+        }
+        refreshKeyboardColors();
+        for (let c = 0; c < len; c++) {
+          if (states[c] === "correct" && repair.guess[c]) {
+            knownLetters[c] = repair.guess[c];
+          }
+        }
+        if (row <= repair.row) row = repair.row + 1;
+      }
+    }
+
+    if (Array.isArray(data.knownLetters) && data.knownLetters.length === len) {
+      knownLetters = data.knownLetters.map((ch) => (ch ? String(ch) : null));
+    }
+
+    if (typeof data.row === "number" && data.row > row && data.row < maxTries) {
+      row = data.row;
+    }
+
+    if (!finished && row < maxTries) {
+      seedRowFromKnown();
+    }
+  }
+
   function applyRemoteGuess(data) {
     if (finished) {
       if (data.round != null && !sameRound(data.round, round)) {
@@ -1858,8 +1933,26 @@
     const states = Array.isArray(data.states) ? data.states : [];
     const guessRow = typeof data.row === "number" ? data.row : row;
     const len = (secret && secret.length) || data.wordLen || activeWordLen();
+    const guessKey = `${round}:${guessRow}:${data.player || ""}:${guess}`;
 
-    // Ignore duplicate / stale row (e.g. resent guess we already applied)
+    // Dual-relay / resent: already applied this exact guess
+    if (appliedGuessKeys.has(guessKey)) {
+      if (data.nextTurn === "host" || data.nextTurn === "guest") {
+        const endsAt =
+          typeof data.endsAt === "number" && data.endsAt > Date.now()
+            ? data.endsAt
+            : 0;
+        passDuoTurn(data.nextTurn, {
+          reason: "dup-guess-sync",
+          endsAt: endsAt || undefined,
+          fromPeer: Boolean(endsAt),
+        });
+        setStatus(duoTurnStatus());
+      }
+      return;
+    }
+
+    // Ignore stale row (e.g. resent guess we already applied under another key)
     if (guessRow < row) {
       if (data.nextTurn === "host" || data.nextTurn === "guest") {
         const endsAt =
@@ -1876,6 +1969,8 @@
       return;
     }
 
+    appliedGuessKeys.add(guessKey);
+
     for (let c = 0; c < len; c++) {
       const letter = guess[c] || "";
       const state = states[c] || null;
@@ -1885,7 +1980,7 @@
     refreshKeyboardColors();
 
     if (Array.isArray(data.knownLetters) && data.knownLetters.length === len) {
-      knownLetters = data.knownLetters.slice();
+      knownLetters = data.knownLetters.map((ch) => (ch ? String(ch) : null));
     } else {
       for (let c = 0; c < len; c++) {
         if (states[c] === "correct" && guess[c]) knownLetters[c] = guess[c];
@@ -2062,6 +2157,8 @@
             Math.max(15, Math.round(data.turnSec / 5) * 5)
           );
         }
+        // Heal missing guess packet: paint correct letters + advance row
+        applyPeerBoardRepair(data);
         if (data.duoTurn === "host" || data.duoTurn === "guest") {
           duoTurn = data.duoTurn;
           applyDuoTurnLock();
@@ -2077,6 +2174,7 @@
           startDuoTurnTimer({ forceReset: true, broadcast: false });
         }
         updateHud();
+        setStatus(duoTurnStatus());
         return;
       }
       if (data.type === "turn-timeout") {
