@@ -29,6 +29,7 @@
     btnPlayNext: document.getElementById("btn-play-next"),
     resultOverlay: document.getElementById("result-overlay"),
     resultTitle: document.getElementById("result-title"),
+    resultWord: document.getElementById("result-word"),
     resultDetail: document.getElementById("result-detail"),
     duoHostBox: document.getElementById("duo-host-box"),
     duoJoinBox: document.getElementById("duo-join-box"),
@@ -1103,15 +1104,39 @@
   }
 
   /**
+   * Show the answer in a fixed-size block under the title (same size for 2–8 letters).
+   * @param {string} [word]
+   */
+  function setResultWord(word) {
+    if (!els.resultWord) return;
+    const w = String(word || "").trim().toUpperCase();
+    if (!w) {
+      els.resultWord.textContent = "";
+      els.resultWord.hidden = true;
+      els.resultWord.setAttribute("hidden", "");
+      return;
+    }
+    els.resultWord.textContent = w;
+    els.resultWord.hidden = false;
+    els.resultWord.removeAttribute("hidden");
+  }
+
+  /**
    * @param {boolean} won
    * @param {number} [earnedPoints]
-   * @param {{ title?: string, detail?: string }} [opts]
+   * @param {{ title?: string, detail?: string, word?: string }} [opts]
    */
   function showResult(won, earnedPoints, opts) {
     finished = true;
     locked = true;
     if (!els.resultOverlay) return;
     const custom = opts && typeof opts === "object" ? opts : null;
+    const answer =
+      (custom && custom.word) ||
+      secret ||
+      "";
+    setResultWord(answer);
+
     if (custom && (custom.title || custom.detail)) {
       els.resultTitle.textContent = custom.title || (won ? "Gewonnen!" : "Verloren");
       els.resultDetail.textContent = custom.detail || "";
@@ -1127,14 +1152,14 @@
               : ` Volgende ronde: ${nextLen} letters.`
             : ` Je blijft op ${nextLen} letters.`
           : "";
-      els.resultDetail.textContent = `Het woord was ${secret}. Opgelost in ${row + 1} ${
+      els.resultDetail.textContent = `Opgelost in ${row + 1} ${
         row === 0 ? "poging" : "pogingen"
       }. +${pts} punten.${nextHint}`;
     } else {
       els.resultTitle.textContent = "Helaas…";
       const retryHint =
         mode === "solo" ? ` Probeer opnieuw met ${activeWordLen()} letters.` : "";
-      els.resultDetail.textContent = `Het woord was ${secret}. Volgende keer beter!${retryHint}`;
+      els.resultDetail.textContent = `Volgende keer beter!${retryHint}`;
     }
     els.resultOverlay.hidden = false;
     els.resultOverlay.removeAttribute("hidden");
@@ -1150,6 +1175,7 @@
     if (!els.resultOverlay) return;
     els.resultOverlay.hidden = true;
     els.resultOverlay.setAttribute("hidden", "");
+    setResultWord("");
   }
 
   function onWin() {
@@ -1168,6 +1194,7 @@
       showResult(true, pts, {
         title: "Gewonnen!",
         detail: `Je raadde het woord.${duoResultHint()}`,
+        word: secret,
       });
     } else {
       showResult(true, pts);
@@ -1188,13 +1215,15 @@
         finishDuoRound({ winnerRole: otherDuoRole() });
         showResult(false, 0, {
           title: "Verloren",
-          detail: `Verloren — tegenstander raadde ${word}.${duoResultHint()}`,
+          detail: `De tegenstander raadde het woord.${duoResultHint()}`,
+          word,
         });
       } else {
         finishDuoRound({ winnerRole: null });
         showResult(false, 0, {
           title: "Verloren",
-          detail: `Niemand raadde het woord: ${word}.${duoResultHint()}`,
+          detail: `Niemand raadde het woord.${duoResultHint()}`,
+          word,
         });
       }
     } else {

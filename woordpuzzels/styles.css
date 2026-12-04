@@ -635,6 +635,27 @@ body {
   font-size: 1.4rem;
 }
 
+/* Always the same size under Gewonnen / Verloren — not mixed into the detail sentence */
+.result-word {
+  margin: 0.55rem 0 0.75rem;
+  padding: 0.45rem 0.7rem;
+  font-family: var(--font-display);
+  font-size: 1.75rem;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  line-height: 1.2;
+  text-transform: uppercase;
+  color: var(--accent, #7ec4ef);
+  background: rgba(126, 196, 239, 0.08);
+  border: 1px solid rgba(126, 196, 239, 0.28);
+  border-radius: calc(var(--radius) - 4px);
+  word-break: keep-all;
+}
+
+.result-word[hidden] {
+  display: none !important;
+}
+
 .stop-overlay {
   position: fixed;
   inset: 0;
