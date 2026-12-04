@@ -99,6 +99,8 @@
   let duoRoundsAtLen = 0;
   /** @type {"host" | "guest" | null} */
   let duoLastWinner = null;
+  /** Guess that arrived while finished / before new-round applied */
+  let pendingRemoteGuess = null;
 
   function myDuoRole() {
     return isHost ? "host" : "guest";
@@ -963,6 +965,13 @@
     } else {
       setStatus(`Typ een Nederlands woord van ${len} letters`);
     }
+    if (pendingRemoteGuess) {
+      const pending = pendingRemoteGuess;
+      pendingRemoteGuess = null;
+      if (pending.round == null || pending.round === round) {
+        applyRemoteGuess(pending);
+      }
+    }
   }
 
   /**
@@ -1122,6 +1131,7 @@
       states.length > 0 &&
       states.every((s) => s === "correct");
 
+    const nextTurn = otherDuoRole();
     if (mode === "duo" && duo) {
       duo.send({
         type: "guess",
@@ -1130,6 +1140,9 @@
         row,
         knownLetters: knownLetters.slice(),
         player: myDuoRole(),
+        round,
+        wordLen: secret.length,
+        nextTurn,
       });
     }
 
@@ -1152,7 +1165,7 @@
     row++;
     seedRowFromKnown();
     if (mode === "duo") {
-      duoTurn = otherDuoRole();
+      duoTurn = nextTurn;
       applyDuoTurnLock();
       updateHud();
       setStatus(duoTurnStatus());
@@ -1246,6 +1259,7 @@
     duoWordLen = MIN_LEN;
     duoRoundsAtLen = 0;
     duoLastWinner = null;
+    pendingRemoteGuess = null;
     mode = "solo";
     // Reload solo mode from saved progress
     const progress = loadProgress();
@@ -1287,11 +1301,28 @@
   }
 
   function applyRemoteGuess(data) {
-    if (finished) return;
+    if (finished) {
+      if (data.round != null && data.round !== round) {
+        if (data.round > round) {
+          pendingRemoteGuess = data;
+        }
+        // data.round < round → ignore stale
+        return;
+      }
+      pendingRemoteGuess = data;
+      return;
+    }
+    if (data.round != null && data.round !== round) {
+      if (data.round > round) {
+        pendingRemoteGuess = data;
+      }
+      // data.round < round → ignore stale
+      return;
+    }
     const guess = typeof data.guess === "string" ? data.guess : "";
     const states = Array.isArray(data.states) ? data.states : [];
     const guessRow = typeof data.row === "number" ? data.row : row;
-    const len = activeWordLen();
+    const len = (secret && secret.length) || data.wordLen || activeWordLen();
 
     for (let c = 0; c < len; c++) {
       const letter = guess[c] || "";
@@ -1329,12 +1360,16 @@
     }
 
     row = guessRow + 1;
-    duoTurn = myDuoRole();
+    if (data.nextTurn === "host" || data.nextTurn === "guest") {
+      duoTurn = data.nextTurn;
+    } else {
+      duoTurn = myDuoRole(); // fallback
+    }
     finished = false;
     applyDuoTurnLock();
     seedRowFromKnown();
     updateHud();
-    setStatus("Jij bent aan de beurt");
+    setStatus(duoTurnStatus());
   }
 
   function startSolo() {
@@ -1356,6 +1391,7 @@
   function ensureDuo() {
     if (!window.WoordDuo) throw new Error("Duo-module ontbreekt");
     if (duo) duo.destroy();
+    pendingRemoteGuess = null;
     duo = new window.WoordDuo.DuoSession();
     duo.onStatus = (msg) => {
       if (els.duoHostStatus) els.duoHostStatus.textContent = msg;
@@ -1367,6 +1403,7 @@
         duoWordLen = MIN_LEN; // always 2
         duoRoundsAtLen = 0;
         duoLastWinner = null;
+        pendingRemoteGuess = null;
         duoTurn = "host";
         const s = pickSecret(duoWordLen);
         duo.send({
