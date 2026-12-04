@@ -3,11 +3,11 @@
 
   const CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
   const CODE_LEN = 6;
-  const TOPIC_PREFIX = "wppz11-";
-  const PROTOCOL_V = 11;
+  const TOPIC_PREFIX = "wppz12-";
+  const PROTOCOL_V = 12;
   const NTFY_BASE = "https://ntfy.sh/";
-  const HELLO_MS = 2000;
-  const JOIN_TIMEOUT_MS = 25000;
+  const HELLO_MS = 1500;
+  const JOIN_TIMEOUT_MS = 30000;
   const PING_INTERVAL_MS = 20000;
 
   function randomCode(len = CODE_LEN) {
@@ -59,6 +59,8 @@
       this._pingTimer = null;
       this._joinTimeout = null;
       this._destroyed = false;
+      /** Serialize game sends so new-round cannot be overtaken by the next guess */
+      this._sendChain = Promise.resolve();
     }
 
     _emitStatus(msg) {
@@ -92,12 +94,35 @@
     }
 
     /**
-     * Publish payload to ntfy topic via HTTPS POST.
-     * Awaits the POST so callers can order new-round before the next guess.
+     * Fire-and-forget publish (hello / welcome / ping). Never blocks the handshake.
      * @param {object} payload
-     * @returns {Promise<boolean>} true if the POST was accepted
      */
-    _publish(payload) {
+    _publishFire(payload) {
+      if (!this.topic || this._destroyed || !this.clientId) return;
+      const body = Object.assign({}, payload, {
+        from: this.clientId,
+        v: PROTOCOL_V,
+      });
+      const url = NTFY_BASE + this.topic;
+      try {
+        fetch(url, {
+          method: "POST",
+          body: JSON.stringify(body),
+          headers: { "Content-Type": "text/plain" },
+        }).catch(() => {
+          /* network blip — next hello/ping will retry */
+        });
+      } catch {
+        /* ignore */
+      }
+    }
+
+    /**
+     * Awaited publish for ordered game messages (new-round before guess).
+     * @param {object} payload
+     * @returns {Promise<boolean>}
+     */
+    _publishAwait(payload) {
       if (!this.topic || this._destroyed || !this.clientId) {
         return Promise.resolve(false);
       }
@@ -113,10 +138,7 @@
           headers: { "Content-Type": "text/plain" },
         })
           .then((res) => Boolean(res && res.ok))
-          .catch(() => {
-            /* network blip — next hello/ping will retry */
-            return false;
-          });
+          .catch(() => false);
       } catch {
         return Promise.resolve(false);
       }
@@ -128,7 +150,7 @@
         this._pingTimer = null;
       }
       this._pingTimer = window.setInterval(() => {
-        this._publish({ type: "ping" });
+        this._publishFire({ type: "ping" });
       }, PING_INTERVAL_MS);
     }
 
@@ -136,11 +158,15 @@
       if (this._connectedPeer || this._destroyed) return false;
       this._connectedPeer = true;
       if (this.role === "guest") {
-        this._publish({ type: "hello", role: "guest" });
+        this._publishFire({ type: "hello", role: "guest" });
       }
       if (this._helloTimer != null) {
         window.clearInterval(this._helloTimer);
         this._helloTimer = null;
+      }
+      if (this._joinTimeout != null) {
+        window.clearTimeout(this._joinTimeout);
+        this._joinTimeout = null;
       }
       this._emitStatus("Verbonden");
       this._startPing();
@@ -157,8 +183,13 @@
 
       if (this.role === "host") {
         if (type === "hello" && data.role === "guest") {
-          this._publish({ type: "welcome", role: "host" });
+          this._publishFire({ type: "welcome", role: "host" });
           this._markConnected();
+          return;
+        }
+        if (type === "start-request") {
+          // Guest connected but missed start — game layer may resent via onMessage
+          if (typeof this.onMessage === "function") this.onMessage(data);
           return;
         }
       } else if (this.role === "guest") {
@@ -167,6 +198,12 @@
           type === "welcome"
         ) {
           this._markConnected();
+          return;
+        }
+        // start / new-round also prove the host is there — connect even if welcome was lost
+        if (type === "start" || type === "new-round") {
+          this._markConnected();
+          if (typeof this.onMessage === "function") this.onMessage(data);
           return;
         }
       }
@@ -236,16 +273,21 @@
           } catch {
             return;
           }
-          this._handleIncoming(data);
+          try {
+            this._handleIncoming(data);
+          } catch (err) {
+            console.warn("[WoordDuo] message handler error", err);
+          }
         };
 
         es.onerror = () => {
           if (this._destroyed) return;
           // EventSource auto-reconnects; surface a soft warning only
-          this._emitStatus("Verbinding herstellen…");
+          if (this._connectedPeer) {
+            this._emitStatus("Verbinding herstellen…");
+          }
           if (!opened) {
             // Still waiting for first open — keep waiting; do not reject yet
-            // (join has its own timeout)
           }
         };
       });
@@ -259,6 +301,7 @@
       return new Promise(async (resolve, reject) => {
         this.destroy();
         this._destroyed = false;
+        this._sendChain = Promise.resolve();
         this.role = "host";
         this._connectedPeer = false;
         this.clientId = randomClientId();
@@ -276,10 +319,10 @@
           }
 
           this._emitStatus("Kamer klaar — wachten…");
-          this._publish({ type: "hello", role: "host" });
+          this._publishFire({ type: "hello", role: "host" });
           this._helloTimer = window.setInterval(() => {
             if (this._connectedPeer || this._destroyed) return;
-            this._publish({ type: "hello", role: "host" });
+            this._publishFire({ type: "hello", role: "host" });
           }, HELLO_MS);
 
           resolve(code);
@@ -295,7 +338,7 @@
     }
 
     /**
-     * Guest: join room by code, hello until welcome/host hello.
+     * Guest: join room by code, hello until welcome/host hello/start.
      * @param {string} code
      * @returns {Promise<string>}
      */
@@ -310,6 +353,7 @@
       return new Promise(async (resolve, reject) => {
         this.destroy();
         this._destroyed = false;
+        this._sendChain = Promise.resolve();
         this.role = "guest";
         this._connectedPeer = false;
         this.clientId = randomClientId();
@@ -320,6 +364,16 @@
 
         const finishFail = (err) => {
           if (settled || this._destroyed) return;
+          // If we already marked connected (e.g. via start message), do not tear down
+          if (this._connectedPeer) {
+            settled = true;
+            if (this._joinTimeout != null) {
+              window.clearTimeout(this._joinTimeout);
+              this._joinTimeout = null;
+            }
+            resolve(clean);
+            return;
+          }
           settled = true;
           this.destroy();
           reject(err instanceof Error ? err : new Error(String(err)));
@@ -337,7 +391,11 @@
 
         const userOnConnected = this.onConnected;
         this.onConnected = () => {
-          if (typeof userOnConnected === "function") userOnConnected();
+          try {
+            if (typeof userOnConnected === "function") userOnConnected();
+          } catch (err) {
+            console.warn("[WoordDuo] onConnected error", err);
+          }
           finishOk();
         };
 
@@ -349,16 +407,16 @@
             return;
           }
 
-          this._publish({ type: "hello", role: "guest" });
+          this._publishFire({ type: "hello", role: "guest" });
           this._helloTimer = window.setInterval(() => {
             if (this._connectedPeer || this._destroyed) return;
-            this._publish({ type: "hello", role: "guest" });
+            this._publishFire({ type: "hello", role: "guest" });
           }, HELLO_MS);
 
           this._joinTimeout = window.setTimeout(() => {
             finishFail(
               new Error(
-                "Host niet gevonden. Zorg dat de host online blijft en jullie beide internet hebben (wifi of mobiel)."
+                "Host niet gevonden. Zorg dat de host online blijft en jullie beide internet hebben (wifi of mobiel). Beide apps op de nieuwste versie?"
               )
             );
           }, JOIN_TIMEOUT_MS);
@@ -375,12 +433,27 @@
     }
 
     /**
+     * Send a game payload. Ordered: each send waits for the previous POST
+     * so new-round is not overtaken by a fast first guess.
      * @param {object} data
      * @returns {Promise<boolean>}
      */
     send(data) {
       if (!data || typeof data !== "object") return Promise.resolve(false);
-      return this._publish(data);
+      const type = data.type;
+      // Handshake / keepalive must never queue behind game traffic
+      if (
+        type === "hello" ||
+        type === "welcome" ||
+        type === "ping" ||
+        type === "start-request"
+      ) {
+        this._publishFire(data);
+        return Promise.resolve(true);
+      }
+      const run = () => this._publishAwait(data);
+      this._sendChain = this._sendChain.then(run, run);
+      return this._sendChain;
     }
 
     destroy() {
@@ -392,6 +465,7 @@
       this.roomCode = null;
       this.topic = null;
       this.clientId = null;
+      this._sendChain = Promise.resolve();
     }
   }
 

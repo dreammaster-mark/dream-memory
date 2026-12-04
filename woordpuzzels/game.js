@@ -91,6 +91,11 @@
   let duo = null;
   let duoReady = false;
   let isHost = false;
+  /** Last start/new-round payload host can resent if guest missed it */
+  /** @type {object | null} */
+  let lastHostRoundPayload = null;
+  /** @type {number | null} */
+  let startRequestTimer = null;
   /** Whose turn in duo: host starts after start / new-round */
   let duoTurn = "host";
   /** Current duo word length (climbs after 2 wins at current length) */
@@ -174,6 +179,26 @@
       window.clearTimeout(turnSyncTimer);
       turnSyncTimer = null;
     }
+  }
+
+  function clearStartRequestTimer() {
+    if (startRequestTimer != null) {
+      window.clearTimeout(startRequestTimer);
+      startRequestTimer = null;
+    }
+  }
+
+  function scheduleGuestStartRequest() {
+    clearStartRequestTimer();
+    if (mode !== "duo" || isHost || !duo) return;
+    startRequestTimer = window.setTimeout(() => {
+      startRequestTimer = null;
+      if (mode !== "duo" || isHost || !duo || finished) return;
+      if (secret && secret.length) return; // already have a word
+      duo.send({ type: "start-request", role: "guest" });
+      setStatus("Nog wachten op het woord van de host…");
+      scheduleGuestStartRequest();
+    }, 2500);
   }
 
   function sameRound(a, b) {
@@ -1359,6 +1384,7 @@
   function goHome() {
     hideResult();
     clearTurnSyncTimer();
+    clearStartRequestTimer();
     if (duo) {
       duo.destroy();
       duo = null;
@@ -1371,6 +1397,7 @@
     duoLastWinner = null;
     clearPendingRemoteGuesses();
     lastSentGuess = null;
+    lastHostRoundPayload = null;
     mode = "solo";
     // Reload solo mode from saved progress
     const progress = loadProgress();
@@ -1411,6 +1438,7 @@
         duoTurn: starter,
         duoRoundsAtLen,
       };
+      lastHostRoundPayload = payload;
       const startedRound = round;
       Promise.resolve(duo.send(payload)).finally(() => {
         if (mode !== "duo" || !duo) return;
@@ -1530,7 +1558,9 @@
     if (duo) duo.destroy();
     clearPendingRemoteGuesses();
     clearTurnSyncTimer();
+    clearStartRequestTimer();
     lastSentGuess = null;
+    lastHostRoundPayload = null;
     duo = new window.WoordDuo.DuoSession();
     duo.onStatus = (msg) => {
       if (els.duoHostStatus) els.duoHostStatus.textContent = msg;
@@ -1548,24 +1578,24 @@
         const s = pickSecret(duoWordLen);
         round = 1;
         maxTries = settings.maxTries;
-        locked = true;
+        const payload = {
+          type: "start",
+          secret: s,
+          round: 1,
+          maxTries,
+          wordLen: duoWordLen,
+          duoTurn: "host",
+          duoRoundsAtLen: 0,
+        };
+        lastHostRoundPayload = payload;
+        // Fire start immediately (ordered send queue) — do not block connect UI
+        duo.send(payload);
         buildKeyboard();
         showScreen("play");
-        setStatus("Nieuwe ronde starten…");
-        Promise.resolve(
-          duo.send({
-            type: "start",
-            secret: s,
-            round: 1,
-            maxTries,
-            wordLen: duoWordLen,
-            duoTurn: "host",
-            duoRoundsAtLen: 0,
-          })
-        ).finally(() => {
-          if (mode !== "duo" || !duo || !isHost) return;
-          startRound(s);
-        });
+        startRound(s);
+      } else {
+        // Guest: if start was lost, ask host to resent
+        scheduleGuestStartRequest();
       }
     };
     duo.onDisconnected = () => {
@@ -1581,11 +1611,18 @@
       ) {
         return;
       }
+      if (data.type === "start-request") {
+        if (isHost && lastHostRoundPayload && duo) {
+          duo.send(Object.assign({}, lastHostRoundPayload));
+        }
+        return;
+      }
       if (data.type === "turn-sync") {
         handleTurnSync(data);
         return;
       }
       if (data.type === "start" || data.type === "new-round") {
+        clearStartRequestTimer();
         round = data.round != null ? Number(data.round) || round : round;
         if (data.maxTries) maxTries = data.maxTries;
         if (data.secret) secret = data.secret;
