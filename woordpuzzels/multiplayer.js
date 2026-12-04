@@ -4,6 +4,7 @@
   /**
    * === DUO CONNECT — GOEDGEKEURD (niet wijzigen tenzij expliciet gevraagd) ===
    * Werkt sinds 2026023/2026024 voor: PC-tabs én gsm ↔ S12.
+   * 2026029: vaste ntfy-server (geen failover-split), joiner wacht op startwoord.
    *
    * HOU DIT ZO BIJ UPDATES:
    * 1) Zelfde browser/tabs: BroadcastChannel + localStorage (lokaal, geen ntfy).
@@ -11,7 +12,9 @@
    * 3) Korte poll=1 ALLEEN tijdens handshake; daarna stoppen.
    * 4) Geen agressieve timers (turn-sync / hello / poll) — dat geeft HTTP 429
    *    op de gratis relay en “verbinden lukt niet” op gsm.
-   * 5) Bij 429: andere NTFY_SERVERS-entry, niet harder pollen.
+   * 5) Bij 429: BACKOFF op dezelfde server — NOOIT van server wisselen
+   *    (failover liet host/guest op andere relays belanden → host bleef op code,
+   *    joiner zag enkel toetsenbord zonder startwoord).
    * 6) Topic-prefix / PROTOCOL_V alleen bumpen als BEIDE clients mee moeten.
    *
    * REGRESSIES DIE WE AL HADDEN (niet herhalen):
@@ -19,13 +22,14 @@
    * - turn-sync elke ~0.9s → zelfde
    * - topic wppz12 terwijl andere build op wppz11 zat → nooit connect
    * - alleen op SSE vertrouwen op mobiel zonder long-poll fallback
+   * - ntfy-server failover per toestel → gesplitste relays
    */
   const CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
   const CODE_LEN = 6;
   const TOPIC_PREFIX = "wppz13-";
   const PROTOCOL_V = 13;
-  /** Public ntfy servers — failover on 429 / network errors */
-  const NTFY_SERVERS = ["https://ntfy.sh/", "https://ntfy.adminforge.de/"];
+  /** Single public relay — both phones MUST use the same host */
+  const NTFY_BASE = "https://ntfy.sh/";
   const HELLO_MS = 2200;
   const JOIN_TIMEOUT_MS = 40000;
   const PING_INTERVAL_MS = 20000;
@@ -93,23 +97,17 @@
       this._bc = null;
       this._onStorage = null;
       this._localSeq = 0;
-      this._serverIndex = 0;
       this._streamAbort = null;
       this._streamLoop = 0;
     }
 
     _ntfyBase() {
-      return NTFY_SERVERS[this._serverIndex % NTFY_SERVERS.length];
+      return NTFY_BASE;
     }
 
-    _rotateServer(reason) {
-      this._serverIndex = (this._serverIndex + 1) % NTFY_SERVERS.length;
-      this._emitStatus(
-        "Andere relay… (" + reason + ") → " + this._ntfyBase().replace(/^https:\/\//, "").replace(/\/$/, "")
-      );
-      // Restart stream/SSE on new server
-      this._closeEventSource();
-      this._restartStream();
+    _noteRateLimit() {
+      this._rateLimitedUntil = Date.now() + 12000;
+      this._emitStatus("Relay even vol — 12s wachten, scherm open laten…");
     }
 
     _emitStatus(msg) {
@@ -249,12 +247,11 @@
         })
           .then((res) => {
             if (res && res.status === 429) {
-              this._rateLimitedUntil = Date.now() + 12000;
-              this._rotateServer("limiet");
+              this._noteRateLimit();
             }
           })
           .catch(() => {
-            this._rotateServer("netwerk");
+            /* transient — hello/ping will retry */
           });
       } catch {
         /* ignore */
@@ -375,7 +372,12 @@
       }
 
       if (type === "hello" || type === "welcome" || type === "ping") return;
-      if (type === "start-request") {
+      // Guest asking for start/round also proves presence — connect host if needed
+      if (type === "start-request" || type === "round-request") {
+        if (this.role === "host" && !this._connectedPeer) {
+          this._publish({ type: "welcome", role: "host" });
+          this._markConnected(path);
+        }
         if (typeof this.onMessage === "function") this.onMessage(data);
         return;
       }
@@ -420,8 +422,7 @@
           encodeURIComponent(String(since));
         const res = await fetch(url, { method: "GET", cache: "no-store" });
         if (res.status === 429) {
-          this._rateLimitedUntil = Date.now() + 12000;
-          this._rotateServer("limiet");
+          this._noteRateLimit();
           return;
         }
         if (!res.ok) return;
@@ -471,8 +472,7 @@
         });
         if (this._destroyed || loopId !== this._streamLoop) return;
         if (res.status === 429) {
-          this._rateLimitedUntil = Date.now() + 12000;
-          this._rotateServer("limiet");
+          this._noteRateLimit();
           window.setTimeout(() => this._runJsonStream(this._streamLoop), 1500);
           return;
         }
@@ -566,7 +566,6 @@
         this._seenIds = new Set();
         this._since = Math.floor(Date.now() / 1000) - 5;
         this._rateLimitedUntil = 0;
-        this._serverIndex = 0;
         this.role = "host";
         this._connectedPeer = false;
         this.clientId = randomClientId();
@@ -618,7 +617,6 @@
         this._seenIds = new Set();
         this._since = Math.floor(Date.now() / 1000) - 180;
         this._rateLimitedUntil = 0;
-        this._serverIndex = 0;
         this.role = "guest";
         this._connectedPeer = false;
         this.clientId = randomClientId();
@@ -745,6 +743,6 @@
     randomCode,
     TOPIC_PREFIX,
     PROTOCOL_V,
-    NTFY_SERVERS,
+    NTFY_BASE,
   };
 })();

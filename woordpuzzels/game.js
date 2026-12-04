@@ -423,15 +423,18 @@
   function scheduleGuestStartRequest() {
     clearStartRequestTimer();
     if (mode !== "duo" || isHost || !duo) return;
+    // Immediate ask, then retry every 4s until the start word arrives
+    if (!secret || !secret.length) {
+      duo.send({ type: "start-request", role: "guest" });
+    }
     startRequestTimer = window.setTimeout(() => {
       startRequestTimer = null;
-      if (mode !== "duo" || isHost || !duo || finished) return;
+      if (mode !== "duo" || isHost || !duo) return;
       if (secret && secret.length) return; // already have a word
       duo.send({ type: "start-request", role: "guest" });
       setStatus("Nog wachten op het woord van de host…");
-      // Rare retry only — avoid hammering the relay
       scheduleGuestStartRequest();
-    }, 8000);
+    }, 4000);
   }
 
   /** Non-winner: ask whoever started the next round to resent new-round. */
@@ -1929,33 +1932,63 @@
     duo.onConnected = () => {
       duoReady = true;
       if (isHost) {
-        duoWordLen = MIN_LEN; // always 2
-        duoRoundsAtLen = 0;
-        duoLastWinner = null;
-        clearPendingRemoteGuesses();
-        lastSentGuess = null;
-        duoTurn = "host";
-        const s = pickSecret(duoWordLen);
-        const payload = {
-          type: "start",
-          secret: s,
-          round: 1,
-          maxTries,
-          wordLen: duoWordLen,
-          duoTurn: "host",
-          duoRoundsAtLen: 0,
-          turnSec: settings.duoTurnSec,
-          starter: "host",
-        };
-        lastRoundPayload = payload;
-        duo.send(payload);
-        round = 1;
-        maxTries = settings.maxTries;
-        buildKeyboard();
-        showScreen("play");
-        startRound(s);
+        try {
+          duoWordLen = MIN_LEN; // always 2
+          duoRoundsAtLen = 0;
+          duoLastWinner = null;
+          clearPendingRemoteGuesses();
+          lastSentGuess = null;
+          duoTurn = "host";
+          const s = pickSecret(duoWordLen);
+          const payload = {
+            type: "start",
+            secret: s,
+            round: 1,
+            maxTries,
+            wordLen: duoWordLen,
+            duoTurn: "host",
+            duoRoundsAtLen: 0,
+            turnSec: settings.duoTurnSec,
+            starter: "host",
+          };
+          lastRoundPayload = payload;
+          duo.send(payload);
+          // One delayed resent so the joiner still gets the word if the first POST drops
+          window.setTimeout(() => {
+            if (mode === "duo" && duo && lastRoundPayload && lastRoundPayload.type === "start") {
+              duo.send(Object.assign({}, lastRoundPayload));
+            }
+          }, 2000);
+          round = 1;
+          maxTries = settings.maxTries;
+          buildKeyboard();
+          showScreen("play");
+          startRound(s);
+          if (els.duoHostStatus) {
+            els.duoHostStatus.textContent = "Verbonden — spel gestart";
+          }
+        } catch (err) {
+          console.warn("[duo] host start failed", err);
+          if (els.duoHostStatus) {
+            els.duoHostStatus.textContent =
+              "Verbonden, maar starten mislukt — tip op Nu updaten / opnieuw joinen";
+          }
+          try {
+            buildKeyboard();
+            showScreen("play");
+          } catch {
+            /* ignore */
+          }
+        }
       } else {
-        // Guest connected — if start packet was lost, ask host to resent
+        // Guest connected — keep lobby until start arrives; ask host to (re)send word
+        if (els.duoJoinError) {
+          els.duoJoinError.textContent =
+            "Verbonden — wachten op het startwoord van de host…";
+          els.duoJoinError.hidden = false;
+          els.duoJoinError.removeAttribute("hidden");
+        }
+        setStatus("Verbonden — wachten op het woord…");
         scheduleGuestStartRequest();
       }
     };
@@ -2015,6 +2048,10 @@
         clearStartRequestTimer();
         clearRoundRequestTimer();
         clearWaitingForWinnerRound();
+        if (els.duoJoinError) {
+          els.duoJoinError.hidden = true;
+          els.duoJoinError.setAttribute("hidden", "");
+        }
         round = data.round != null ? Number(data.round) || round : round;
         if (data.maxTries) maxTries = data.maxTries;
         if (typeof data.turnSec === "number") {
@@ -2117,9 +2154,23 @@
       mode = "duo";
       const session = ensureDuo();
       await session.join(code);
-      setStatus("Verbonden — wachten op woord…");
-      buildKeyboard();
-      showScreen("play");
+      // Stay on duo lobby until "start" arrives — avoids empty keyboard-only play screen
+      if (secret && secret.length) {
+        // Start word already arrived during handshake
+        if (els.duoJoinError) {
+          els.duoJoinError.hidden = true;
+          els.duoJoinError.setAttribute("hidden", "");
+        }
+        return;
+      }
+      setStatus("Verbonden — wachten op het woord…");
+      if (els.duoJoinError) {
+        els.duoJoinError.textContent =
+          "Verbonden — wachten op het startwoord van de host…";
+        els.duoJoinError.hidden = false;
+        els.duoJoinError.removeAttribute("hidden");
+      }
+      scheduleGuestStartRequest();
     } catch (err) {
       if (els.duoJoinError) {
         els.duoJoinError.textContent =
