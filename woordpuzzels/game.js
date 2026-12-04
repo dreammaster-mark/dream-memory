@@ -1159,6 +1159,7 @@
     };
     duo.onMessage = (data) => {
       if (!data || typeof data !== "object") return;
+      if (data.type === "ping") return;
       if (data.type === "start" || data.type === "new-round") {
         round = data.round || round;
         if (data.maxTries) maxTries = data.maxTries;
@@ -1183,8 +1184,13 @@
     els.duoJoinBox.setAttribute("hidden", "");
     els.duoHostBox.hidden = false;
     els.duoHostBox.removeAttribute("hidden");
-    els.duoRoomCode.textContent = "····";
+    els.duoRoomCode.textContent = "······";
     els.duoHostStatus.textContent = "Kamer maken…";
+    const copyBtn = document.getElementById("btn-copy-code");
+    if (copyBtn) {
+      copyBtn.hidden = true;
+      copyBtn.setAttribute("hidden", "");
+    }
 
     try {
       isHost = true;
@@ -1192,7 +1198,12 @@
       const session = ensureDuo();
       const code = await session.host();
       els.duoRoomCode.textContent = code;
-      els.duoHostStatus.textContent = "Wachten op speler…";
+      els.duoHostStatus.textContent =
+        "Laat dit scherm open tot de ander verbonden is.";
+      if (copyBtn) {
+        copyBtn.hidden = false;
+        copyBtn.removeAttribute("hidden");
+      }
     } catch (err) {
       els.duoHostStatus.textContent =
         "Kon kamer niet maken: " + (err && err.message ? err.message : "fout");
@@ -1296,6 +1307,22 @@
   });
   document.getElementById("btn-join")?.addEventListener("click", () => {
     joinRoom().catch(() => {});
+  });
+  document.getElementById("btn-copy-code")?.addEventListener("click", async () => {
+    const code = (els.duoRoomCode && els.duoRoomCode.textContent) || "";
+    const clean = code.replace(/[^A-Za-z0-9]/g, "");
+    if (!clean || clean.indexOf("·") !== -1) return;
+    try {
+      await navigator.clipboard.writeText(clean);
+      if (els.duoHostStatus) {
+        els.duoHostStatus.textContent = "Code gekopieerd — laat dit scherm open.";
+      }
+    } catch {
+      if (els.duoHostStatus) {
+        els.duoHostStatus.textContent =
+          "Kopiëren mislukt — noteer de code handmatig.";
+      }
+    }
   });
 
   document.getElementById("btn-settings")?.addEventListener("click", () => {
