@@ -4,7 +4,7 @@ Ook beschikbaar: **[Woordpuzzels](https://dreammaster-mark.github.io/dream-memor
 
 PWA memory-webapp (HTML/CSS/JS). Live: https://dreammaster-mark.github.io/dream-memory/
 
-Versie **2026.0011** — Open Graph / Twitter Card preview voor delen (logo op Pages-root).
+Versie **2026.0012** — **Twee spelers** online (beurt om beurt via ntfy, zelfde bord).
 
 ```bash
 python3 -m http.server 8765 --bind 127.0.0.1

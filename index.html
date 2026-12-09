@@ -100,6 +100,7 @@
       </div>
       <div class="cta-row">
         <button type="button" id="btn-start" class="btn btn-primary">Start</button>
+        <button type="button" id="btn-duo" class="btn btn-ghost">Twee spelers</button>
         <button type="button" id="btn-new-game" class="btn btn-ghost" hidden>Nieuw spel (level 1)</button>
         <button type="button" id="btn-start-menu" class="btn btn-ghost">Menu</button>
         <button type="button" id="btn-settings" class="btn btn-ghost">Instellingen</button>
@@ -112,6 +113,46 @@
         <a class="btn btn-ghost btn-compact" href="./woordpuzzels/" style="text-decoration:none;display:inline-flex;align-items:center;justify-content:center">
           Woordpuzzels
         </a>
+      </div>
+    </div>
+  </section>
+
+  <!-- DUO LOBBY -->
+  <section id="screen-duo" class="screen" aria-label="Twee spelers" hidden>
+    <div class="panel">
+      <h2>Twee spelers</h2>
+      <p class="panel-text">
+        Online beurt om beurt via internet (of twee tabs op één pc). Maak een kamer, deel de 6-lettercode.
+        Zelfde bord voor beiden; wie een paar vindt mag nog een keer. Beide zien live elke omgedraaide tegel.
+      </p>
+      <p class="field-note">Beide toestellen: <strong>Nu updaten</strong> tot <strong id="duo-version-hint">2026.0012</strong>. Host-scherm open laten.</p>
+      <label class="field" id="duo-level-field">
+        <span>Level (host kiest)</span>
+        <div class="range-row">
+          <input type="range" id="duo-level-pick" min="1" max="8" step="1" value="1" />
+          <output id="out-duo-level" for="duo-level-pick">1</output>
+        </div>
+      </label>
+      <div class="cta-row">
+        <button type="button" id="btn-host" class="btn btn-primary">Kamer maken</button>
+        <button type="button" id="btn-join-show" class="btn btn-ghost">Joinen</button>
+      </div>
+      <div id="duo-host-box" class="duo-box" hidden>
+        <p class="field-note">Deel deze code met je tegenstander:</p>
+        <p id="duo-room-code" class="room-code" aria-live="polite">······</p>
+        <p id="duo-host-status" class="field-note">Laat dit scherm open tot de ander verbonden is.</p>
+        <button type="button" id="btn-copy-code" class="btn btn-ghost btn-compact" hidden>Code kopiëren</button>
+      </div>
+      <div id="duo-join-box" class="duo-box" hidden>
+        <label class="field">
+          <span>Kamercode (6 letters)</span>
+          <input id="duo-join-code" class="text-input" type="text" maxlength="6" autocomplete="off" spellcheck="false" placeholder="bijv. A3K9P2" />
+        </label>
+        <p id="duo-join-error" class="auth-error" hidden></p>
+        <button type="button" id="btn-join" class="btn btn-primary">Verbinden</button>
+      </div>
+      <div class="cta-row" style="margin-top:1rem">
+        <button type="button" id="btn-duo-back" class="btn btn-ghost">Terug</button>
       </div>
     </div>
   </section>
@@ -144,7 +185,7 @@
       <p class="hint">Met tijdslimiet aan: latere levels iets minder tijd én meer tegels.</p>
       <div class="field">
         <span>App-versie</span>
-        <p id="app-version-label" class="version-label">Versie 2026.0011</p>
+        <p id="app-version-label" class="version-label">Versie 2026.0012</p>
         <button type="button" id="btn-check-update" class="btn btn-ghost btn-compact">
           Controleren op update
         </button>
@@ -196,16 +237,26 @@
           <span class="stat-label">Zetten</span>
           <span id="hud-moves" class="stat-value">0</span>
         </div>
+        <div class="stat" id="hud-duo-stat" title="Duo-paren" hidden>
+          <span class="stat-label">Paren</span>
+          <span id="hud-duo-pairs" class="stat-value">0–0</span>
+        </div>
       </div>
     </header>
+    <p id="hud-duo-turn" class="duo-turn-banner" hidden aria-live="polite"></p>
     <div id="board" class="board" role="grid" aria-label="Memorybord"></div>
     <p id="play-hint" class="play-hint" aria-live="polite"></p>
-    <div class="play-actions">
+    <div class="play-actions" id="solo-play-actions">
       <button type="button" id="btn-play-replay" class="btn btn-ghost btn-compact">
         Zelfde level opnieuw
       </button>
       <button type="button" id="btn-play-menu" class="btn btn-ghost btn-compact">
         Menu
+      </button>
+    </div>
+    <div class="play-actions" id="duo-play-actions" hidden>
+      <button type="button" id="btn-duo-leave" class="btn btn-ghost btn-compact">
+        Duo verlaten
       </button>
     </div>
   </section>
@@ -264,6 +315,7 @@
     </div>
   </section>
 
+  <script src="multiplayer.js"></script>
   <script src="game.js"></script>
   <script src="pwa.js"></script>
 </body>

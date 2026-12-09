@@ -1,10 +1,11 @@
 /* DRE@M Memory service worker — app shell + assets offline */
-const CACHE_VERSION = "dream-memory-v15-2026.0011";
+const CACHE_VERSION = "dream-memory-v16-2026.0012";
 const SHELL = [
   "./",
   "./index.html",
   "./styles.css",
   "./game.js",
+  "./multiplayer.js",
   "./pwa.js",
   "./manifest.webmanifest",
   "./dream-solutions-logo.png",
@@ -51,6 +52,7 @@ function isShellScriptOrPage(url) {
     p.endsWith("/index.html") ||
     p.endsWith("/pwa.js") ||
     p.endsWith("/game.js") ||
+    p.endsWith("/multiplayer.js") ||
     p.endsWith("/sw.js") ||
     p.endsWith("/styles.css")
   );

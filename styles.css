@@ -868,6 +868,52 @@ body {
   animation: level-flash 0.7s ease-out;
 }
 
+/* ——— Duo lobby / HUD ——— */
+.duo-box {
+  margin-top: 1rem;
+  padding: 1rem;
+  border-radius: 12px;
+  background: rgba(26, 111, 181, 0.15);
+  border: 1px solid rgba(126, 196, 239, 0.3);
+  text-align: center;
+}
+
+.duo-box[hidden] {
+  display: none !important;
+}
+
+.room-code {
+  margin: 0.5rem 0;
+  font-family: var(--font-display, "Outfit", sans-serif);
+  font-weight: 800;
+  font-size: 2rem;
+  letter-spacing: 0.25em;
+  color: var(--blue-glow, #7ec4ef);
+}
+
+.duo-turn-banner {
+  width: min(100%, 480px);
+  margin: 0;
+  padding: 0.35rem 0.6rem;
+  text-align: center;
+  font-weight: 700;
+  font-size: 0.95rem;
+  color: var(--text, #e8f4ff);
+  background: rgba(26, 111, 181, 0.28);
+  border-radius: 10px;
+  border: 1px solid rgba(126, 196, 239, 0.35);
+}
+
+.duo-turn-banner.is-mine {
+  border-color: rgba(90, 210, 170, 0.55);
+  background: rgba(40, 120, 90, 0.35);
+}
+
+.duo-turn-banner.is-theirs {
+  border-color: rgba(220, 160, 90, 0.45);
+  background: rgba(90, 60, 30, 0.35);
+}
+
 @media (max-height: 720px) {
   .hero-logo {
     width: clamp(96px, 24vw, 140px);

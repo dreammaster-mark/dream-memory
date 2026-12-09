@@ -62,10 +62,37 @@
   /** @type {number | null} level gekozen in menu, wacht op bevestiging */
   let pendingMenuLevel = null;
 
+  /** @type {"solo" | "duo"} */
+  let mode = "solo";
+  /** @type {InstanceType<typeof window.MemoryDuo.DuoSession> | null} */
+  let duo = null;
+  let isHost = false;
+  /** @type {"host" | "guest"} */
+  let duoTurn = "host";
+  let duoPairsHost = 0;
+  let duoPairsGuest = 0;
+  /** @type {string} */
+  let duoHostName = "Host";
+  /** @type {string} */
+  let duoGuestName = "Gast";
+  /** Gedeelde absolute deadline (ms epoch) — beide spelers tellen af */
+  let duoEndsAt = 0;
+  /** @type {Array<{ type: string, symbol?: string }> | null} */
+  let duoDeck = null;
+  let duoGotStart = false;
+  let startRequestTimer = null;
+  /** @type {object | null} */
+  let lastStartPayload = null;
+  let duoMoveSeq = 0;
+  /** @type {Set<string>} */
+  let appliedDuoMoves = new Set();
+  let duoFinished = false;
+
   const $ = (id) => document.getElementById(id);
 
   const screens = {
     start: $("screen-start"),
+    duo: $("screen-duo"),
     settings: $("screen-settings"),
     play: $("screen-play"),
     clear: $("screen-clear"),
@@ -399,6 +426,7 @@
 
   function showScreen(name) {
     for (const [key, el] of Object.entries(screens)) {
+      if (!el) continue;
       const on = key === name;
       el.classList.toggle("active", on);
       if (on) el.removeAttribute("hidden");
@@ -493,6 +521,20 @@
   function startTimer() {
     stopTimer();
     levelStartMs = performance.now();
+    // Duo: gedeelde endsAt zodat beide toestellen dezelfde seconde zien
+    if (mode === "duo" && duoEndsAt > 0) {
+      timerId = setInterval(() => {
+        timeLeftMs = Math.max(0, duoEndsAt - Date.now());
+        hudTime.textContent = formatTime(timeLeftMs);
+        hudTime.classList.toggle("urgent", timeLeftMs <= 10000);
+        if (timeLeftMs <= 0) {
+          timeLeftMs = 0;
+          hudTime.textContent = formatTime(0);
+          onTimeout();
+        }
+      }, 200);
+      return;
+    }
     if (!settings.timeLimitEnabled) {
       timeLeftMs = levelTimeLimitMs;
       hudTime.textContent = "∞";
@@ -574,12 +616,7 @@
     if (rowCount === 1) frontEl.style.backgroundPosition = `${(col / (cols - 1)) * 100}% 50%`;
   }
 
-  function buildBoard() {
-    const grid = gridForLevel(level);
-    cols = grid.cols;
-    rows = grid.rows;
-    const total = cols * rows;
-    const { deck, pairCount } = buildDeck(total);
+  function renderBoardFromDeck(deck, pairCount) {
     pairsNeeded = pairCount;
     pairsFound = 0;
     levelMoves = 0;
@@ -624,19 +661,179 @@
     });
 
     hudLevel.textContent = String(level);
-    hudScore.textContent = String(scoreTotal);
-    const best = bestAttempts[level];
-    playHint.textContent =
-      `${formatGrid(grid)} · ${pairCount} paren · zet = 2 tegels` +
-      (best != null ? ` · beste: ${best}` : "");
+    if (mode === "duo") {
+      hudScore.textContent = "—";
+      updateDuoHud();
+    } else {
+      hudScore.textContent = String(scoreTotal);
+      const best = bestAttempts[level];
+      playHint.textContent =
+        `${formatGrid({ cols, rows })} · ${pairCount} paren · zet = 2 tegels` +
+        (best != null ? ` · beste: ${best}` : "");
+    }
+  }
+
+  function buildBoard() {
+    const grid = gridForLevel(level);
+    cols = grid.cols;
+    rows = grid.rows;
+    const total = cols * rows;
+    const { deck, pairCount } = buildDeck(total);
+    duoDeck = deck.map((c) =>
+      c.type === "filler" ? { type: "filler" } : { type: "pair", symbol: c.symbol }
+    );
+    renderBoardFromDeck(deck, pairCount);
+  }
+
+  function myDuoRole() {
+    return isHost ? "host" : "guest";
+  }
+
+  function isMyDuoTurn() {
+    return mode !== "duo" || duoTurn === myDuoRole();
+  }
+
+  function snapshotBoard() {
+    const matched = [];
+    const flipped = [];
+    boardEl.querySelectorAll(".tile").forEach((t) => {
+      if (!(t instanceof HTMLElement)) return;
+      if (t.classList.contains("is-filler")) return;
+      const idx = Number(t.dataset.index);
+      if (t.classList.contains("is-matched")) matched.push(idx);
+      else if (t.classList.contains("is-flipped")) flipped.push(idx);
+    });
+    return {
+      matched,
+      flipped,
+      pairsHost: duoPairsHost,
+      pairsGuest: duoPairsGuest,
+      pairsFound,
+      duoTurn,
+      moves: levelMoves,
+      endsAt: duoEndsAt || undefined,
+    };
+  }
+
+  function applyBoardSnapshot(snap) {
+    if (!snap || typeof snap !== "object") return;
+    const matched = new Set(
+      Array.isArray(snap.matched) ? snap.matched.map((n) => Number(n)) : []
+    );
+    const flipped = new Set(
+      Array.isArray(snap.flipped) ? snap.flipped.map((n) => Number(n)) : []
+    );
+    boardEl.querySelectorAll(".tile").forEach((t) => {
+      if (!(t instanceof HTMLElement) || t.classList.contains("is-filler")) return;
+      const idx = Number(t.dataset.index);
+      const isMatched = matched.has(idx);
+      const isFlipped = isMatched || flipped.has(idx);
+      t.classList.toggle("is-matched", isMatched);
+      t.classList.toggle("is-flipped", isFlipped);
+      t.disabled = isMatched;
+      if (isMatched) {
+        t.setAttribute("aria-label", `Match: ${t.dataset.symbol}`);
+      } else if (isFlipped) {
+        t.setAttribute("aria-label", `Open: ${t.dataset.symbol}`);
+      } else {
+        t.setAttribute("aria-label", "Gesloten tegel");
+      }
+    });
+    if (typeof snap.pairsHost === "number") duoPairsHost = snap.pairsHost;
+    if (typeof snap.pairsGuest === "number") duoPairsGuest = snap.pairsGuest;
+    if (typeof snap.pairsFound === "number") pairsFound = snap.pairsFound;
+    if (typeof snap.moves === "number") {
+      levelMoves = snap.moves;
+      updateMovesHud();
+    }
+    if (snap.duoTurn === "host" || snap.duoTurn === "guest") {
+      duoTurn = snap.duoTurn;
+    }
+    if (typeof snap.endsAt === "number" && snap.endsAt > Date.now()) {
+      duoEndsAt = snap.endsAt;
+    }
+    firstTile = null;
+    const open = boardEl.querySelectorAll(".tile.is-flipped:not(.is-matched)");
+    if (open.length === 1) firstTile = /** @type {HTMLButtonElement} */ (open[0]);
+    lockBoard = open.length >= 2;
+    updateDuoHud();
+  }
+
+  function updateDuoHud() {
+    const turnEl = $("hud-duo-turn");
+    const pairsEl = $("hud-duo-pairs");
+    const duoStat = $("hud-duo-stat");
+    const soloActions = $("solo-play-actions");
+    const duoActions = $("duo-play-actions");
+    if (mode !== "duo") {
+      if (turnEl) {
+        turnEl.hidden = true;
+        turnEl.setAttribute("hidden", "");
+      }
+      if (duoStat) {
+        duoStat.hidden = true;
+        duoStat.setAttribute("hidden", "");
+      }
+      if (soloActions) {
+        soloActions.hidden = false;
+        soloActions.removeAttribute("hidden");
+      }
+      if (duoActions) {
+        duoActions.hidden = true;
+        duoActions.setAttribute("hidden", "");
+      }
+      return;
+    }
+    if (duoStat) {
+      duoStat.hidden = false;
+      duoStat.removeAttribute("hidden");
+    }
+    if (pairsEl) {
+      pairsEl.textContent = `${duoPairsHost}–${duoPairsGuest}`;
+      pairsEl.title = `${duoHostName}: ${duoPairsHost} · ${duoGuestName}: ${duoPairsGuest}`;
+    }
+    if (turnEl) {
+      const mine = isMyDuoTurn();
+      turnEl.hidden = false;
+      turnEl.removeAttribute("hidden");
+      turnEl.classList.toggle("is-mine", mine);
+      turnEl.classList.toggle("is-theirs", !mine);
+      turnEl.textContent = mine
+        ? `Jij bent aan de beurt (${currentPlayer || myDuoRole()})`
+        : `Beurt: ${duoTurn === "host" ? duoHostName : duoGuestName}`;
+    }
+    if (soloActions) {
+      soloActions.hidden = true;
+      soloActions.setAttribute("hidden", "");
+    }
+    if (duoActions) {
+      duoActions.hidden = false;
+      duoActions.removeAttribute("hidden");
+    }
+    playHint.textContent = `${duoHostName} ${duoPairsHost} · ${duoGuestName} ${duoPairsGuest} · level ${level}`;
   }
 
   function onTileClick(btn) {
     if (!gameActive || lockBoard) return;
+    if (mode === "duo" && !isMyDuoTurn()) return;
     if (btn.classList.contains("is-flipped") || btn.classList.contains("is-matched")) return;
 
     btn.classList.add("is-flipped");
     btn.setAttribute("aria-label", `Open: ${btn.dataset.symbol}`);
+
+    if (mode === "duo" && duo) {
+      duoMoveSeq += 1;
+      const moveId = `${myDuoRole()}-open-${duoMoveSeq}-${btn.dataset.index}`;
+      appliedDuoMoves.add(moveId);
+      duo.send({
+        type: "flip",
+        moveId,
+        player: myDuoRole(),
+        index: Number(btn.dataset.index),
+        stage: "open",
+        board: snapshotBoard(),
+      });
+    }
 
     if (!firstTile) {
       firstTile = btn;
@@ -657,6 +854,26 @@
       a.setAttribute("aria-label", `Match: ${a.dataset.symbol}`);
       b.setAttribute("aria-label", `Match: ${b.dataset.symbol}`);
       pairsFound += 1;
+      if (mode === "duo") {
+        if (myDuoRole() === "host") duoPairsHost += 1;
+        else duoPairsGuest += 1;
+        // Match: zelfde speler blijft aan de beurt
+        updateDuoHud();
+        if (duo) {
+          duoMoveSeq += 1;
+          const moveId = `${myDuoRole()}-match-${duoMoveSeq}`;
+          appliedDuoMoves.add(moveId);
+          duo.send({
+            type: "resolve",
+            moveId,
+            player: myDuoRole(),
+            match: true,
+            indices: [Number(a.dataset.index), Number(b.dataset.index)],
+            board: snapshotBoard(),
+            endsAt: duoEndsAt || undefined,
+          });
+        }
+      }
       firstTile = null;
       lockBoard = false;
       if (pairsFound >= pairsNeeded) {
@@ -665,14 +882,37 @@
       return;
     }
 
+    // Misser: na delay dichtklappen en (in duo) beurt wisselen
+    const delay = settings.flipDelayMs;
     window.setTimeout(() => {
       a.classList.remove("is-flipped");
       b.classList.remove("is-flipped");
       a.setAttribute("aria-label", "Gesloten tegel");
       b.setAttribute("aria-label", "Gesloten tegel");
       firstTile = null;
-      lockBoard = false;
-    }, settings.flipDelayMs);
+      if (mode === "duo") {
+        duoTurn = myDuoRole() === "host" ? "guest" : "host";
+        lockBoard = false;
+        updateDuoHud();
+        if (duo) {
+          duoMoveSeq += 1;
+          const moveId = `${myDuoRole()}-miss-${duoMoveSeq}`;
+          appliedDuoMoves.add(moveId);
+          duo.send({
+            type: "resolve",
+            moveId,
+            player: myDuoRole(),
+            match: false,
+            indices: [Number(a.dataset.index), Number(b.dataset.index)],
+            nextTurn: duoTurn,
+            board: snapshotBoard(),
+            endsAt: duoEndsAt || undefined,
+          });
+        }
+      } else {
+        lockBoard = false;
+      }
+    }, delay);
   }
 
   function scoreForClear() {
@@ -688,8 +928,66 @@
     return Math.max(10, base + speedBonus);
   }
 
+  function duoWinnerText() {
+    if (duoPairsHost > duoPairsGuest) return `${duoHostName} wint (${duoPairsHost}–${duoPairsGuest})`;
+    if (duoPairsGuest > duoPairsHost) return `${duoGuestName} wint (${duoPairsGuest}–${duoPairsHost})`;
+    return `Gelijkspel (${duoPairsHost}–${duoPairsGuest})`;
+  }
+
+  function finishDuoGame(reason) {
+    if (duoFinished) return;
+    duoFinished = true;
+    gameActive = false;
+    stopTimer();
+    lockBoard = true;
+    const winner =
+      duoPairsHost === duoPairsGuest
+        ? null
+        : duoPairsHost > duoPairsGuest
+          ? "host"
+          : "guest";
+    if (duo && reason !== "remote") {
+      duo.send({
+        type: "result",
+        reason,
+        winner,
+        pairsHost: duoPairsHost,
+        pairsGuest: duoPairsGuest,
+        board: snapshotBoard(),
+      });
+    }
+    const title = reason === "clear" ? "Alle paren gevonden!" : "Tijd om!";
+    $("clear-title").textContent = title;
+    $("clear-detail").textContent = duoWinnerText();
+    const ul = $("score-list");
+    if (ul) {
+      ul.innerHTML = "";
+      const a = document.createElement("li");
+      a.innerHTML = `<span>${duoHostName}</span><span>${duoPairsHost} paren</span>`;
+      const b = document.createElement("li");
+      b.innerHTML = `<span>${duoGuestName}</span><span>${duoPairsGuest} paren</span>`;
+      ul.appendChild(a);
+      ul.appendChild(b);
+    }
+    const nextBtn = $("btn-next-level");
+    const replayBtn = $("btn-clear-replay");
+    if (nextBtn) {
+      nextBtn.hidden = true;
+      nextBtn.setAttribute("hidden", "");
+    }
+    if (replayBtn) {
+      replayBtn.hidden = true;
+      replayBtn.setAttribute("hidden", "");
+    }
+    window.setTimeout(() => showScreen("clear"), 350);
+  }
+
   function onLevelClear() {
     if (!gameActive) return;
+    if (mode === "duo") {
+      finishDuoGame("clear");
+      return;
+    }
     gameActive = false;
     stopTimer();
     boardEl.classList.add("level-clear-pulse");
@@ -722,11 +1020,26 @@
     $("clear-detail").textContent =
       `+${pts} punten (${timeBit}). ${movesBit}. Volgend bord: ${formatGrid(gridForLevel(level + 1))}.`;
     renderScoreList($("score-list"));
+    const nextBtn = $("btn-next-level");
+    const replayBtn = $("btn-clear-replay");
+    if (nextBtn) {
+      nextBtn.hidden = false;
+      nextBtn.removeAttribute("hidden");
+    }
+    if (replayBtn) {
+      replayBtn.hidden = false;
+      replayBtn.removeAttribute("hidden");
+    }
     window.setTimeout(() => showScreen("clear"), 450);
   }
 
   function onTimeout() {
-    if (!gameActive || !settings.timeLimitEnabled) return;
+    if (!gameActive) return;
+    if (mode === "duo") {
+      finishDuoGame("timeout");
+      return;
+    }
+    if (!settings.timeLimitEnabled) return;
     gameActive = false;
     stopTimer();
     lockBoard = true;
@@ -953,12 +1266,401 @@
     startLevel();
   }
 
+  function clearStartRequestTimer() {
+    if (startRequestTimer != null) {
+      window.clearTimeout(startRequestTimer);
+      startRequestTimer = null;
+    }
+  }
+
+  function scheduleGuestStartRequest() {
+    clearStartRequestTimer();
+    if (mode !== "duo" || isHost || !duo || duoGotStart) return;
+    duo.send({ type: "start-request", role: "guest", name: currentPlayer || "Gast" });
+    const err = $("duo-join-error");
+    if (err) {
+      err.textContent = "Verbonden — wachten op het bord van de host…";
+      err.hidden = false;
+      err.removeAttribute("hidden");
+    }
+    startRequestTimer = window.setTimeout(() => {
+      startRequestTimer = null;
+      scheduleGuestStartRequest();
+    }, 2200);
+  }
+
+  function burstSendStart(payload) {
+    if (!duo || !payload) return;
+    lastStartPayload = payload;
+    duo.send(Object.assign({}, payload));
+    [400, 900, 1600].forEach((ms) => {
+      window.setTimeout(() => {
+        if (mode !== "duo" || !duo || !lastStartPayload) return;
+        duo.send(Object.assign({}, lastStartPayload));
+      }, ms);
+    });
+  }
+
+  function leaveDuo() {
+    clearStartRequestTimer();
+    stopTimer();
+    gameActive = false;
+    if (duo) {
+      try {
+        duo.destroy();
+      } catch {
+        /* ignore */
+      }
+      duo = null;
+    }
+    mode = "solo";
+    duoGotStart = false;
+    duoFinished = false;
+    duoDeck = null;
+    duoEndsAt = 0;
+    lastStartPayload = null;
+    appliedDuoMoves = new Set();
+    updateDuoHud();
+    syncStartButtons();
+    showScreen("start");
+  }
+
+  function beginDuoFromStart(data) {
+    clearStartRequestTimer();
+    duoGotStart = true;
+    if (typeof data.level === "number") level = Math.max(1, Math.floor(data.level));
+    if (typeof data.flipDelayMs === "number") {
+      settings.flipDelayMs = clamp(data.flipDelayMs, 400, 2000);
+    }
+    if (typeof data.timeLimitEnabled === "boolean") {
+      settings.timeLimitEnabled = data.timeLimitEnabled;
+    }
+    if (typeof data.startTimeLimitSec === "number") {
+      settings.startTimeLimitSec = clamp(data.startTimeLimitSec, 30, 120);
+    }
+    if (typeof data.hostName === "string" && data.hostName) duoHostName = data.hostName;
+    if (typeof data.guestName === "string" && data.guestName) duoGuestName = data.guestName;
+    duoTurn = data.duoTurn === "guest" ? "guest" : "host";
+    duoPairsHost = 0;
+    duoPairsGuest = 0;
+    duoFinished = false;
+    pairsFound = 0;
+    appliedDuoMoves = new Set();
+    firstTile = null;
+    lockBoard = false;
+
+    const grid = gridForLevel(level);
+    cols = grid.cols;
+    rows = grid.rows;
+    const deck = Array.isArray(data.deck) ? data.deck : null;
+    if (!deck || !deck.length) {
+      if ($("duo-join-error")) {
+        $("duo-join-error").textContent = "Start zonder bord ontvangen — opnieuw joinen.";
+      }
+      return;
+    }
+    duoDeck = deck;
+    const pairCount = deck.filter((c) => c && c.type === "pair").length / 2;
+    renderBoardFromDeck(deck, pairCount);
+
+    levelTimeLimitMs = timeLimitForLevel(level, pairsNeeded);
+    if (typeof data.endsAt === "number" && data.endsAt > Date.now()) {
+      duoEndsAt = data.endsAt;
+    } else {
+      duoEndsAt = Date.now() + levelTimeLimitMs;
+    }
+    timeLeftMs = Math.max(0, duoEndsAt - Date.now());
+    hudTime.textContent = formatTime(timeLeftMs);
+    gameActive = true;
+    pendingClearUndo = false;
+    lastStartPayload = {
+      type: "start",
+      level,
+      deck,
+      hostName: duoHostName,
+      guestName: duoGuestName,
+      duoTurn,
+      flipDelayMs: settings.flipDelayMs,
+      timeLimitEnabled: true,
+      startTimeLimitSec: settings.startTimeLimitSec,
+      endsAt: duoEndsAt,
+    };
+    const err = $("duo-join-error");
+    if (err) {
+      err.hidden = true;
+      err.setAttribute("hidden", "");
+    }
+    showScreen("play");
+    updateDuoHud();
+    startTimer();
+  }
+
+  function hostBuildAndStart() {
+    const pick = $("duo-level-pick");
+    level = pick ? clamp(Number(pick.value) || 1, 1, 12) : 1;
+    duoHostName = currentPlayer || "Host";
+    duoTurn = "host";
+    duoPairsHost = 0;
+    duoPairsGuest = 0;
+    duoGotStart = true;
+    duoFinished = false;
+    appliedDuoMoves = new Set();
+    const grid = gridForLevel(level);
+    cols = grid.cols;
+    rows = grid.rows;
+    const built = buildDeck(cols * rows);
+    duoDeck = built.deck.map((c) =>
+      c.type === "filler" ? { type: "filler" } : { type: "pair", symbol: c.symbol }
+    );
+    renderBoardFromDeck(built.deck, built.pairCount);
+    levelTimeLimitMs = timeLimitForLevel(level, pairsNeeded);
+    // Duo gebruikt altijd een gedeelde limiet (duidelijk voor beide)
+    duoEndsAt = Date.now() + levelTimeLimitMs;
+    timeLeftMs = levelTimeLimitMs;
+    const payload = {
+      type: "start",
+      level,
+      deck: duoDeck,
+      hostName: duoHostName,
+      guestName: duoGuestName,
+      duoTurn: "host",
+      flipDelayMs: settings.flipDelayMs,
+      timeLimitEnabled: true,
+      startTimeLimitSec: settings.startTimeLimitSec,
+      endsAt: duoEndsAt,
+    };
+    burstSendStart(payload);
+    gameActive = true;
+    showScreen("play");
+    updateDuoHud();
+    startTimer();
+    const st = $("duo-host-status");
+    if (st) st.textContent = "Verbonden — spel gestart";
+  }
+
+  function ensureDuo() {
+    if (!window.MemoryDuo || !window.MemoryDuo.DuoSession) {
+      throw new Error("Multiplayer-module ontbreekt — Nu updaten?");
+    }
+    if (duo) {
+      try {
+        duo.destroy();
+      } catch {
+        /* ignore */
+      }
+    }
+    duo = new window.MemoryDuo.DuoSession();
+    duo.onStatus = (msg) => {
+      const st = $("duo-host-status");
+      const err = $("duo-join-error");
+      if (isHost && st) st.textContent = msg;
+      if (!isHost && err && !duoGotStart) {
+        err.textContent = msg;
+        err.hidden = false;
+        err.removeAttribute("hidden");
+      }
+    };
+    duo.onConnected = () => {
+      if (isHost) {
+        window.setTimeout(() => {
+          if (mode === "duo" && isHost && duo && !gameActive) hostBuildAndStart();
+          else if (mode === "duo" && isHost && duo && lastStartPayload) {
+            burstSendStart(lastStartPayload);
+          }
+        }, 350);
+      } else {
+        if (duo) {
+          duo.send({
+            type: "player-info",
+            name: currentPlayer || "Gast",
+            role: "guest",
+          });
+        }
+        scheduleGuestStartRequest();
+      }
+    };
+    duo.onMessage = (data) => {
+      if (!data || typeof data !== "object") return;
+      if (data.type === "ping" || data.type === "hello" || data.type === "welcome") return;
+
+      if (data.type === "player-info" && data.role === "guest") {
+        if (typeof data.name === "string" && data.name) duoGuestName = data.name;
+        updateDuoHud();
+        return;
+      }
+
+      if (data.type === "start-request") {
+        if (typeof data.name === "string" && data.name) duoGuestName = data.name;
+        if (isHost && lastStartPayload && duo) {
+          burstSendStart(lastStartPayload);
+        } else if (isHost && gameActive && duoDeck) {
+          burstSendStart({
+            type: "start",
+            level,
+            deck: duoDeck,
+            hostName: duoHostName,
+            guestName: duoGuestName,
+            duoTurn,
+            flipDelayMs: settings.flipDelayMs,
+            timeLimitEnabled: true,
+            startTimeLimitSec: settings.startTimeLimitSec,
+            endsAt: duoEndsAt || Date.now() + levelTimeLimitMs,
+          });
+        }
+        return;
+      }
+
+      // Negeer turn-clock / sync vóór start (les uit Woordpuzzels)
+      if (!duoGotStart && data.type !== "start") {
+        if (!isHost) scheduleGuestStartRequest();
+        return;
+      }
+
+      if (data.type === "start") {
+        if (duoGotStart && gameActive) return;
+        beginDuoFromStart(data);
+        return;
+      }
+
+      if (data.type === "flip") {
+        if (data.player === myDuoRole()) return;
+        if (data.moveId && appliedDuoMoves.has(data.moveId)) {
+          if (data.board) applyBoardSnapshot(data.board);
+          return;
+        }
+        if (data.moveId) appliedDuoMoves.add(data.moveId);
+        if (data.board) applyBoardSnapshot(data.board);
+        else if (typeof data.index === "number") {
+          const tile = boardEl.querySelector(`.tile[data-index="${data.index}"]`);
+          if (tile instanceof HTMLElement && !tile.classList.contains("is-matched")) {
+            tile.classList.add("is-flipped");
+          }
+        }
+        updateDuoHud();
+        return;
+      }
+
+      if (data.type === "resolve") {
+        if (data.player === myDuoRole()) return;
+        if (data.moveId && appliedDuoMoves.has(data.moveId)) {
+          if (data.board) applyBoardSnapshot(data.board);
+          return;
+        }
+        if (data.moveId) appliedDuoMoves.add(data.moveId);
+        if (data.board) {
+          applyBoardSnapshot(data.board);
+        }
+        if (typeof data.endsAt === "number" && data.endsAt > Date.now()) {
+          duoEndsAt = data.endsAt;
+        }
+        if (!data.match && (data.nextTurn === "host" || data.nextTurn === "guest")) {
+          duoTurn = data.nextTurn;
+        }
+        lockBoard = false;
+        firstTile = null;
+        updateDuoHud();
+        if (pairsFound >= pairsNeeded && gameActive) {
+          finishDuoGame("clear");
+        }
+        return;
+      }
+
+      if (data.type === "result") {
+        if (!gameActive) return;
+        if (typeof data.pairsHost === "number") duoPairsHost = data.pairsHost;
+        if (typeof data.pairsGuest === "number") duoPairsGuest = data.pairsGuest;
+        if (data.board) applyBoardSnapshot(data.board);
+        finishDuoGame("remote");
+      }
+    };
+    return duo;
+  }
+
+  function requirePlayer() {
+    if (currentPlayer) return true;
+    showAuthOverlay("boot");
+    return false;
+  }
+
+  async function hostRoom() {
+    if (!requirePlayer()) return;
+    const joinBox = $("duo-join-box");
+    const hostBox = $("duo-host-box");
+    if (joinBox) {
+      joinBox.hidden = true;
+      joinBox.setAttribute("hidden", "");
+    }
+    if (hostBox) {
+      hostBox.hidden = false;
+      hostBox.removeAttribute("hidden");
+    }
+    const codeEl = $("duo-room-code");
+    const st = $("duo-host-status");
+    if (codeEl) codeEl.textContent = "······";
+    if (st) st.textContent = "Kamer maken…";
+    const copyBtn = $("btn-copy-code");
+    if (copyBtn) {
+      copyBtn.hidden = true;
+      copyBtn.setAttribute("hidden", "");
+    }
+    try {
+      isHost = true;
+      mode = "duo";
+      duoGotStart = false;
+      gameActive = false;
+      lastStartPayload = null;
+      const session = ensureDuo();
+      const code = await session.host();
+      if (codeEl) codeEl.textContent = code;
+      if (st) {
+        st.textContent = "Laat dit scherm open tot de ander verbonden is.";
+      }
+      if (copyBtn) {
+        copyBtn.hidden = false;
+        copyBtn.removeAttribute("hidden");
+      }
+    } catch (err) {
+      if (st) {
+        st.textContent =
+          "Kon kamer niet maken: " + (err && err.message ? err.message : "fout");
+      }
+    }
+  }
+
+  async function joinRoom() {
+    if (!requirePlayer()) return;
+    const code = ($("duo-join-code") && $("duo-join-code").value) || "";
+    const err = $("duo-join-error");
+    if (err) {
+      err.hidden = true;
+      err.setAttribute("hidden", "");
+    }
+    try {
+      isHost = false;
+      mode = "duo";
+      duoGotStart = false;
+      gameActive = false;
+      duoGuestName = currentPlayer || "Gast";
+      const session = ensureDuo();
+      await session.join(code);
+      if (duoGotStart) return;
+      scheduleGuestStartRequest();
+    } catch (e) {
+      if (err) {
+        err.textContent = e && e.message ? e.message : "Verbinden mislukt";
+        err.hidden = false;
+        err.removeAttribute("hidden");
+      }
+    }
+  }
+
   // ——— Events ———
   $("btn-start").addEventListener("click", () => {
     if (!currentPlayer) {
       showAuthOverlay("boot");
       return;
     }
+    mode = "solo";
     continueOrStart();
   });
   const btnNewGame = $("btn-new-game");
@@ -1026,6 +1728,10 @@
     stopTimer();
     gameActive = false;
     pendingClearUndo = false;
+    if (mode === "duo") {
+      leaveDuo();
+      return;
+    }
     // level is al voltooid; progress wijst al naar level+1 via onLevelClear save
     syncStartButtons();
     showScreen("start");
@@ -1034,10 +1740,78 @@
   $("btn-over-home").addEventListener("click", () => {
     stopTimer();
     gameActive = false;
+    if (mode === "duo") {
+      leaveDuo();
+      return;
+    }
     saveProgress();
     syncStartButtons();
     showScreen("start");
   });
+
+  $("btn-duo")?.addEventListener("click", () => {
+    if (!requirePlayer()) return;
+    mode = "duo";
+    showScreen("duo");
+    const hostBox = $("duo-host-box");
+    const joinBox = $("duo-join-box");
+    if (hostBox) {
+      hostBox.hidden = true;
+      hostBox.setAttribute("hidden", "");
+    }
+    if (joinBox) {
+      joinBox.hidden = true;
+      joinBox.setAttribute("hidden", "");
+    }
+    const progress = loadProgress();
+    const pick = $("duo-level-pick");
+    const out = $("out-duo-level");
+    if (pick) {
+      const lvl = progress ? clamp(progress.level, 1, 8) : 1;
+      pick.value = String(lvl);
+      if (out) out.textContent = String(lvl);
+    }
+  });
+  $("btn-duo-back")?.addEventListener("click", () => leaveDuo());
+  $("btn-host")?.addEventListener("click", () => {
+    hostRoom().catch(() => {});
+  });
+  $("btn-join-show")?.addEventListener("click", () => {
+    const hostBox = $("duo-host-box");
+    const joinBox = $("duo-join-box");
+    if (hostBox) {
+      hostBox.hidden = true;
+      hostBox.setAttribute("hidden", "");
+    }
+    if (joinBox) {
+      joinBox.hidden = false;
+      joinBox.removeAttribute("hidden");
+    }
+  });
+  $("btn-join")?.addEventListener("click", () => {
+    joinRoom().catch(() => {});
+  });
+  $("duo-join-code")?.addEventListener("input", (e) => {
+    const el = e.target;
+    if (!(el instanceof HTMLInputElement)) return;
+    el.value = el.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 6);
+  });
+  $("duo-level-pick")?.addEventListener("input", () => {
+    const pick = $("duo-level-pick");
+    const out = $("out-duo-level");
+    if (pick && out) out.textContent = pick.value;
+  });
+  $("btn-copy-code")?.addEventListener("click", async () => {
+    const code = $("duo-room-code")?.textContent || "";
+    try {
+      await navigator.clipboard.writeText(code);
+      const st = $("duo-host-status");
+      if (st) st.textContent = "Code gekopieerd.";
+    } catch {
+      /* ignore */
+    }
+  });
+  $("btn-duo-leave")?.addEventListener("click", () => leaveDuo());
 
   $("btn-switch-player")?.addEventListener("click", () => {
     if (gameActive) {
