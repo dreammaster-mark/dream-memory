@@ -4,7 +4,7 @@ Ook beschikbaar: **[Woordpuzzels](https://dreammaster-mark.github.io/dream-memor
 
 PWA memory-webapp (HTML/CSS/JS). Live: https://dreammaster-mark.github.io/dream-memory/
 
-Versie **2026.0015** — Duo host tekent eigen flips direct lokaal (geen relay-echo).
+Versie **2026.0016** — Duo via WebRTC (PeerJS); ntfy alleen nood-signaal.
 
 ```bash
 python3 -m http.server 8765 --bind 127.0.0.1
