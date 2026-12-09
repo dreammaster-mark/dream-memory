@@ -87,6 +87,19 @@
   /** @type {Set<string>} */
   let appliedDuoMoves = new Set();
   let duoFinished = false;
+  /** Gedeelde monotone teller — late flip na resolve negeren */
+  let duoStateSeq = 0;
+  let lastAppliedStateSeq = 0;
+  /** Speelronde (nieuw spel / rematch) */
+  let duoRound = 0;
+  /** @type {ReturnType<typeof setTimeout> | null} */
+  let turnSyncTimer = null;
+  /** @type {ReturnType<typeof setTimeout> | null} */
+  let lockWatchTimer = null;
+  /** @type {ReturnType<typeof setTimeout> | null} */
+  let rematchRequestTimer = null;
+  /** @type {object | null} laatste bord-mutatie (voor burst-resend) */
+  let lastBoardMutation = null;
 
   const $ = (id) => document.getElementById(id);
 
@@ -693,6 +706,169 @@
     return mode !== "duo" || duoTurn === myDuoRole();
   }
 
+  function clearTurnSyncTimer() {
+    if (turnSyncTimer != null) {
+      window.clearTimeout(turnSyncTimer);
+      turnSyncTimer = null;
+    }
+  }
+
+  function clearLockWatch() {
+    if (lockWatchTimer != null) {
+      window.clearTimeout(lockWatchTimer);
+      lockWatchTimer = null;
+    }
+  }
+
+  function clearRematchRequestTimer() {
+    if (rematchRequestTimer != null) {
+      window.clearTimeout(rematchRequestTimer);
+      rematchRequestTimer = null;
+    }
+  }
+
+  function resetDuoSequencing() {
+    duoStateSeq = 0;
+    lastAppliedStateSeq = 0;
+    duoMoveSeq = 0;
+    appliedDuoMoves = new Set();
+    lastBoardMutation = null;
+    clearTurnSyncTimer();
+    clearLockWatch();
+  }
+
+  /** Lokale bordmutatie: verhoog seq en markeer als toegepast. */
+  function bumpStateSeq() {
+    duoStateSeq += 1;
+    lastAppliedStateSeq = duoStateSeq;
+    return duoStateSeq;
+  }
+
+  /**
+   * Remote bericht toepassen? Stale seq (late flip na resolve) → nee.
+   * @param {object} data
+   * @param {{ allowEqual?: boolean }} [opts]
+   */
+  function adoptRemoteStateSeq(data, opts = {}) {
+    const allowEqual = Boolean(opts.allowEqual);
+    const n = data && typeof data.stateSeq === "number" ? data.stateSeq : null;
+    if (n == null) return true;
+    if (allowEqual ? n < lastAppliedStateSeq : n <= lastAppliedStateSeq) return false;
+    lastAppliedStateSeq = n;
+    if (n > duoStateSeq) duoStateSeq = n;
+    return true;
+  }
+
+  function duoEnvelope(extra) {
+    return Object.assign(
+      {
+        round: duoRound,
+        stateSeq: duoStateSeq,
+        duoTurn,
+        endsAt: duoEndsAt || undefined,
+      },
+      extra || {}
+    );
+  }
+
+  function burstSendBoardMutation(payload) {
+    if (!duo || !payload) return;
+    lastBoardMutation = payload;
+    duo.send(Object.assign({}, payload));
+    [450, 1200].forEach((ms) => {
+      window.setTimeout(() => {
+        if (mode !== "duo" || !duo || duoFinished) return;
+        if (!lastBoardMutation || lastBoardMutation.moveId !== payload.moveId) return;
+        duo.send(Object.assign({}, lastBoardMutation));
+      }, ms);
+    });
+  }
+
+  function sendDuoStateSync(reason) {
+    if (mode !== "duo" || !duo || !duoGotStart) return;
+    duo.send(
+      duoEnvelope({
+        type: "turn-sync",
+        reason: reason || "sync",
+        board: snapshotBoard(),
+        pairsHost: duoPairsHost,
+        pairsGuest: duoPairsGuest,
+        pairsFound,
+        finished: duoFinished,
+        gameActive,
+        role: myDuoRole(),
+      })
+    );
+  }
+
+  /** Spaarzaam: wachtende speler vraagt/herinnert state (geen 429-spam). */
+  function scheduleTurnSync() {
+    clearTurnSyncTimer();
+    if (mode !== "duo" || !duo || !gameActive || duoFinished) return;
+    turnSyncTimer = window.setTimeout(() => {
+      turnSyncTimer = null;
+      if (mode !== "duo" || !gameActive || duoFinished) return;
+      // Beurt-houder stuurt autoritatieve state; wachtende vraagt resync
+      if (isMyDuoTurn()) sendDuoStateSync("heartbeat");
+      else if (duo) {
+        duo.send(
+          duoEnvelope({
+            type: "state-request",
+            role: myDuoRole(),
+          })
+        );
+      }
+      scheduleTurnSync();
+    }, 5000);
+  }
+
+  function armLockWatch() {
+    clearLockWatch();
+    if (mode !== "duo" || !gameActive || duoFinished || !lockBoard) return;
+    lockWatchTimer = window.setTimeout(() => {
+      lockWatchTimer = null;
+      if (mode !== "duo" || !gameActive || duoFinished) return;
+      const open = boardEl.querySelectorAll(".tile.is-flipped:not(.is-matched)");
+      if (lockBoard && open.length >= 2) {
+        // Resolve kwijt of late flip: vraag peer om state
+        if (duo) {
+          duo.send(
+            duoEnvelope({
+              type: "state-request",
+              role: myDuoRole(),
+              stuck: true,
+            })
+          );
+        }
+        sendDuoStateSync("lock-watch");
+      } else if (lockBoard && open.length < 2) {
+        lockBoard = false;
+        firstTile = open.length === 1 ? /** @type {HTMLButtonElement} */ (open[0]) : null;
+        updateDuoHud();
+      }
+    }, settings.flipDelayMs + 1600);
+  }
+
+  function applyDuoBoardMessage(data, opts = {}) {
+    if (!adoptRemoteStateSeq(data, opts)) return false;
+    if (typeof data.endsAt === "number" && data.endsAt > Date.now()) {
+      duoEndsAt = data.endsAt;
+    }
+    if (data.board) applyBoardSnapshot(data.board);
+    else if (
+      (data.nextTurn === "host" || data.nextTurn === "guest") &&
+      !data.match
+    ) {
+      duoTurn = data.nextTurn;
+    }
+    if (typeof data.pairsHost === "number") duoPairsHost = data.pairsHost;
+    if (typeof data.pairsGuest === "number") duoPairsGuest = data.pairsGuest;
+    if (typeof data.pairsFound === "number") pairsFound = data.pairsFound;
+    clearLockWatch();
+    updateDuoHud();
+    return true;
+  }
+
   function snapshotBoard() {
     const matched = [];
     const flipped = [];
@@ -825,14 +1001,18 @@
       duoMoveSeq += 1;
       const moveId = `${myDuoRole()}-open-${duoMoveSeq}-${btn.dataset.index}`;
       appliedDuoMoves.add(moveId);
-      duo.send({
-        type: "flip",
-        moveId,
-        player: myDuoRole(),
-        index: Number(btn.dataset.index),
-        stage: "open",
-        board: snapshotBoard(),
-      });
+      const seq = bumpStateSeq();
+      burstSendBoardMutation(
+        duoEnvelope({
+          type: "flip",
+          moveId,
+          stateSeq: seq,
+          player: myDuoRole(),
+          index: Number(btn.dataset.index),
+          stage: "open",
+          board: snapshotBoard(),
+        })
+      );
     }
 
     if (!firstTile) {
@@ -843,6 +1023,7 @@
     const a = firstTile;
     const b = btn;
     lockBoard = true;
+    if (mode === "duo") armLockWatch();
     levelMoves += 1;
     updateMovesHud();
 
@@ -863,19 +1044,25 @@
           duoMoveSeq += 1;
           const moveId = `${myDuoRole()}-match-${duoMoveSeq}`;
           appliedDuoMoves.add(moveId);
-          duo.send({
-            type: "resolve",
-            moveId,
-            player: myDuoRole(),
-            match: true,
-            indices: [Number(a.dataset.index), Number(b.dataset.index)],
-            board: snapshotBoard(),
-            endsAt: duoEndsAt || undefined,
-          });
+          const seq = bumpStateSeq();
+          burstSendBoardMutation(
+            duoEnvelope({
+              type: "resolve",
+              moveId,
+              stateSeq: seq,
+              player: myDuoRole(),
+              match: true,
+              indices: [Number(a.dataset.index), Number(b.dataset.index)],
+              nextTurn: duoTurn,
+              board: snapshotBoard(),
+            })
+          );
         }
       }
       firstTile = null;
       lockBoard = false;
+      clearLockWatch();
+      if (mode === "duo") scheduleTurnSync();
       if (pairsFound >= pairsNeeded) {
         onLevelClear();
       }
@@ -893,22 +1080,27 @@
       if (mode === "duo") {
         duoTurn = myDuoRole() === "host" ? "guest" : "host";
         lockBoard = false;
+        clearLockWatch();
         updateDuoHud();
         if (duo) {
           duoMoveSeq += 1;
           const moveId = `${myDuoRole()}-miss-${duoMoveSeq}`;
           appliedDuoMoves.add(moveId);
-          duo.send({
-            type: "resolve",
-            moveId,
-            player: myDuoRole(),
-            match: false,
-            indices: [Number(a.dataset.index), Number(b.dataset.index)],
-            nextTurn: duoTurn,
-            board: snapshotBoard(),
-            endsAt: duoEndsAt || undefined,
-          });
+          const seq = bumpStateSeq();
+          burstSendBoardMutation(
+            duoEnvelope({
+              type: "resolve",
+              moveId,
+              stateSeq: seq,
+              player: myDuoRole(),
+              match: false,
+              indices: [Number(a.dataset.index), Number(b.dataset.index)],
+              nextTurn: duoTurn,
+              board: snapshotBoard(),
+            })
+          );
         }
+        scheduleTurnSync();
       } else {
         lockBoard = false;
       }
@@ -939,6 +1131,8 @@
     duoFinished = true;
     gameActive = false;
     stopTimer();
+    clearTurnSyncTimer();
+    clearLockWatch();
     lockBoard = true;
     const winner =
       duoPairsHost === duoPairsGuest
@@ -947,18 +1141,25 @@
           ? "host"
           : "guest";
     if (duo && reason !== "remote") {
-      duo.send({
-        type: "result",
-        reason,
-        winner,
-        pairsHost: duoPairsHost,
-        pairsGuest: duoPairsGuest,
-        board: snapshotBoard(),
-      });
+      const seq = bumpStateSeq();
+      burstSendBoardMutation(
+        duoEnvelope({
+          type: "result",
+          moveId: `${myDuoRole()}-result-${duoRound}-${seq}`,
+          stateSeq: seq,
+          reason,
+          winner,
+          pairsHost: duoPairsHost,
+          pairsGuest: duoPairsGuest,
+          board: snapshotBoard(),
+          finished: true,
+        })
+      );
     }
     const title = reason === "clear" ? "Alle paren gevonden!" : "Tijd om!";
     $("clear-title").textContent = title;
-    $("clear-detail").textContent = duoWinnerText();
+    $("clear-detail").textContent =
+      duoWinnerText() + " — Tik op Nog een keer (beide toestellen blijven in de kamer).";
     const ul = $("score-list");
     if (ul) {
       ul.innerHTML = "";
@@ -976,10 +1177,41 @@
       nextBtn.setAttribute("hidden", "");
     }
     if (replayBtn) {
-      replayBtn.hidden = true;
-      replayBtn.setAttribute("hidden", "");
+      replayBtn.hidden = false;
+      replayBtn.removeAttribute("hidden");
+      replayBtn.textContent = "Nog een keer";
     }
     window.setTimeout(() => showScreen("clear"), 350);
+  }
+
+  function scheduleGuestRematchNudge() {
+    clearRematchRequestTimer();
+    if (mode !== "duo" || isHost || !duo || !duoFinished) return;
+    duo.send({
+      type: "rematch-request",
+      role: "guest",
+      name: currentPlayer || duoGuestName || "Gast",
+      round: duoRound,
+    });
+    rematchRequestTimer = window.setTimeout(() => {
+      rematchRequestTimer = null;
+      scheduleGuestRematchNudge();
+    }, 2500);
+  }
+
+  function requestOrHostRematch() {
+    if (mode !== "duo" || !duo) return;
+    if (isHost) {
+      clearRematchRequestTimer();
+      hostBuildAndStart({ rematch: true });
+      return;
+    }
+    const detail = $("clear-detail");
+    if (detail) {
+      detail.textContent =
+        duoWinnerText() + " — Wachten op nieuw bord van de host…";
+    }
+    scheduleGuestRematchNudge();
   }
 
   function onLevelClear() {
@@ -1303,6 +1535,9 @@
 
   function leaveDuo() {
     clearStartRequestTimer();
+    clearRematchRequestTimer();
+    clearTurnSyncTimer();
+    clearLockWatch();
     stopTimer();
     gameActive = false;
     if (duo) {
@@ -1319,7 +1554,10 @@
     duoDeck = null;
     duoEndsAt = 0;
     lastStartPayload = null;
-    appliedDuoMoves = new Set();
+    resetDuoSequencing();
+    duoRound = 0;
+    const replayBtn = $("btn-clear-replay");
+    if (replayBtn) replayBtn.textContent = "Zelfde level opnieuw";
     updateDuoHud();
     syncStartButtons();
     showScreen("start");
@@ -1327,6 +1565,9 @@
 
   function beginDuoFromStart(data) {
     clearStartRequestTimer();
+    clearRematchRequestTimer();
+    clearTurnSyncTimer();
+    clearLockWatch();
     duoGotStart = true;
     if (typeof data.level === "number") level = Math.max(1, Math.floor(data.level));
     if (typeof data.flipDelayMs === "number") {
@@ -1345,7 +1586,12 @@
     duoPairsGuest = 0;
     duoFinished = false;
     pairsFound = 0;
-    appliedDuoMoves = new Set();
+    resetDuoSequencing();
+    if (typeof data.round === "number" && data.round > 0) duoRound = Math.floor(data.round);
+    if (typeof data.stateSeq === "number" && data.stateSeq > 0) {
+      duoStateSeq = data.stateSeq;
+      lastAppliedStateSeq = data.stateSeq;
+    }
     firstTile = null;
     lockBoard = false;
 
@@ -1375,6 +1621,8 @@
     pendingClearUndo = false;
     lastStartPayload = {
       type: "start",
+      round: duoRound,
+      stateSeq: duoStateSeq,
       level,
       deck,
       hostName: duoHostName,
@@ -1390,21 +1638,32 @@
       err.hidden = true;
       err.setAttribute("hidden", "");
     }
+    const replayBtn = $("btn-clear-replay");
+    if (replayBtn) replayBtn.textContent = "Zelfde level opnieuw";
     showScreen("play");
     updateDuoHud();
     startTimer();
+    scheduleTurnSync();
   }
 
-  function hostBuildAndStart() {
+  /**
+   * @param {{ rematch?: boolean }} [opts]
+   */
+  function hostBuildAndStart(opts = {}) {
+    const rematch = Boolean(opts.rematch);
     const pick = $("duo-level-pick");
-    level = pick ? clamp(Number(pick.value) || 1, 1, 12) : 1;
+    if (!rematch) {
+      level = pick ? clamp(Number(pick.value) || 1, 1, 12) : 1;
+    }
     duoHostName = currentPlayer || "Host";
     duoTurn = "host";
     duoPairsHost = 0;
     duoPairsGuest = 0;
     duoGotStart = true;
     duoFinished = false;
-    appliedDuoMoves = new Set();
+    duoRound += 1;
+    resetDuoSequencing();
+    clearRematchRequestTimer();
     const grid = gridForLevel(level);
     cols = grid.cols;
     rows = grid.rows;
@@ -1419,6 +1678,8 @@
     timeLeftMs = levelTimeLimitMs;
     const payload = {
       type: "start",
+      round: duoRound,
+      stateSeq: duoStateSeq,
       level,
       deck: duoDeck,
       hostName: duoHostName,
@@ -1431,11 +1692,14 @@
     };
     burstSendStart(payload);
     gameActive = true;
+    const replayBtn = $("btn-clear-replay");
+    if (replayBtn) replayBtn.textContent = "Zelfde level opnieuw";
     showScreen("play");
     updateDuoHud();
     startTimer();
+    scheduleTurnSync();
     const st = $("duo-host-status");
-    if (st) st.textContent = "Verbonden — spel gestart";
+    if (st) st.textContent = rematch ? "Nieuw spel gestart" : "Verbonden — spel gestart";
   }
 
   function ensureDuo() {
@@ -1489,6 +1753,16 @@
         return;
       }
 
+      if (data.type === "rematch-request") {
+        if (typeof data.name === "string" && data.name) duoGuestName = data.name;
+        if (isHost && duo && (duoFinished || !gameActive)) {
+          hostBuildAndStart({ rematch: true });
+        } else if (isHost && duo && lastStartPayload && gameActive) {
+          burstSendStart(lastStartPayload);
+        }
+        return;
+      }
+
       if (data.type === "start-request") {
         if (typeof data.name === "string" && data.name) duoGuestName = data.name;
         if (isHost && lastStartPayload && duo) {
@@ -1496,6 +1770,8 @@
         } else if (isHost && gameActive && duoDeck) {
           burstSendStart({
             type: "start",
+            round: duoRound,
+            stateSeq: duoStateSeq,
             level,
             deck: duoDeck,
             hostName: duoHostName,
@@ -1517,17 +1793,58 @@
       }
 
       if (data.type === "start") {
-        if (duoGotStart && gameActive) return;
+        // Actief spel: alleen nieuwere ronde (rematch) accepteren
+        if (duoGotStart && gameActive) {
+          const incomingRound =
+            typeof data.round === "number" ? data.round : duoRound;
+          if (incomingRound <= duoRound) return;
+        }
         beginDuoFromStart(data);
+        return;
+      }
+
+      if (data.type === "state-request") {
+        if (typeof data.round === "number" && data.round !== duoRound) return;
+        if (lastBoardMutation) duo.send(Object.assign({}, lastBoardMutation));
+        sendDuoStateSync("state-request");
+        return;
+      }
+
+      if (data.type === "turn-sync") {
+        if (typeof data.round === "number" && data.round !== duoRound) return;
+        if (data.finished && gameActive) {
+          if (typeof data.pairsHost === "number") duoPairsHost = data.pairsHost;
+          if (typeof data.pairsGuest === "number") duoPairsGuest = data.pairsGuest;
+          finishDuoGame("remote");
+          return;
+        }
+        if (!gameActive || duoFinished) return;
+        // Gelijke seq mag bord herstellen (lock na verloren resolve)
+        if (!applyDuoBoardMessage(data, { allowEqual: true })) return;
+        if (data.board) {
+          /* applyDuoBoardMessage already applied */
+        } else if (data.duoTurn === "host" || data.duoTurn === "guest") {
+          duoTurn = data.duoTurn;
+        }
+        lockBoard =
+          boardEl.querySelectorAll(".tile.is-flipped:not(.is-matched)").length >= 2;
+        if (!lockBoard) firstTile = null;
+        if (lockBoard) armLockWatch();
+        else clearLockWatch();
+        updateDuoHud();
+        scheduleTurnSync();
         return;
       }
 
       if (data.type === "flip") {
         if (data.player === myDuoRole()) return;
+        if (typeof data.round === "number" && data.round !== duoRound) return;
         if (data.moveId && appliedDuoMoves.has(data.moveId)) {
-          if (data.board) applyBoardSnapshot(data.board);
+          // Alleen vernieuwen als seq nieuwer is — voorkomt late flip na resolve
+          if (data.board) applyDuoBoardMessage(data);
           return;
         }
+        if (!adoptRemoteStateSeq(data)) return;
         if (data.moveId) appliedDuoMoves.add(data.moveId);
         if (data.board) applyBoardSnapshot(data.board);
         else if (typeof data.index === "number") {
@@ -1536,16 +1853,23 @@
             tile.classList.add("is-flipped");
           }
         }
+        if (lockBoard) armLockWatch();
         updateDuoHud();
+        scheduleTurnSync();
         return;
       }
 
       if (data.type === "resolve") {
         if (data.player === myDuoRole()) return;
+        if (typeof data.round === "number" && data.round !== duoRound) return;
         if (data.moveId && appliedDuoMoves.has(data.moveId)) {
-          if (data.board) applyBoardSnapshot(data.board);
+          applyDuoBoardMessage(data, { allowEqual: true });
+          lockBoard = false;
+          firstTile = null;
+          clearLockWatch();
           return;
         }
+        if (!adoptRemoteStateSeq(data)) return;
         if (data.moveId) appliedDuoMoves.add(data.moveId);
         if (data.board) {
           applyBoardSnapshot(data.board);
@@ -1553,12 +1877,14 @@
         if (typeof data.endsAt === "number" && data.endsAt > Date.now()) {
           duoEndsAt = data.endsAt;
         }
-        if (!data.match && (data.nextTurn === "host" || data.nextTurn === "guest")) {
+        if (data.nextTurn === "host" || data.nextTurn === "guest") {
           duoTurn = data.nextTurn;
         }
         lockBoard = false;
         firstTile = null;
+        clearLockWatch();
         updateDuoHud();
+        scheduleTurnSync();
         if (pairsFound >= pairsNeeded && gameActive) {
           finishDuoGame("clear");
         }
@@ -1566,7 +1892,11 @@
       }
 
       if (data.type === "result") {
-        if (!gameActive) return;
+        if (duoFinished) return;
+        if (typeof data.round === "number" && data.round !== duoRound && gameActive) {
+          return;
+        }
+        adoptRemoteStateSeq(data, { allowEqual: true });
         if (typeof data.pairsHost === "number") duoPairsHost = data.pairsHost;
         if (typeof data.pairsGuest === "number") duoPairsGuest = data.pairsGuest;
         if (data.board) applyBoardSnapshot(data.board);
@@ -1701,6 +2031,10 @@
   });
   $("btn-next-level").addEventListener("click", nextLevel);
   $("btn-clear-replay").addEventListener("click", () => {
+    if (mode === "duo") {
+      requestOrHostRematch();
+      return;
+    }
     replaySameLevel({ undoClear: true });
   });
   $("btn-play-replay").addEventListener("click", () => {
