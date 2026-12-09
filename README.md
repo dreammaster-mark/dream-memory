@@ -4,7 +4,7 @@ Ook beschikbaar: **[Woordpuzzels](https://dreammaster-mark.github.io/dream-memor
 
 PWA memory-webapp (HTML/CSS/JS). Live: https://dreammaster-mark.github.io/dream-memory/
 
-Versie **2026.0013** — Duo-fix: geen vastgelopen beurt meer + Nog een keer.
+Versie **2026.0014** — Duo host-autoritair (state snapshots) + sync-indicator.
 
 ```bash
 python3 -m http.server 8765 --bind 127.0.0.1

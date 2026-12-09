@@ -914,6 +914,16 @@ body {
   background: rgba(90, 60, 30, 0.35);
 }
 
+.duo-link-status {
+  width: 100%;
+  margin: 0 0 0.35rem;
+  text-align: center;
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: rgba(200, 220, 235, 0.85);
+}
+
 @media (max-height: 720px) {
   .hero-logo {
     width: clamp(96px, 24vw, 140px);

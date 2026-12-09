@@ -28,8 +28,9 @@
    */
   const CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
   const CODE_LEN = 6;
-  const TOPIC_PREFIX = "dmem1-";
-  const PROTOCOL_V = 1;
+  /** 2026.0014: host-autoritair protocol — topic bump zodat oude clients niet mengen */
+  const TOPIC_PREFIX = "dmem2-";
+  const PROTOCOL_V = 2;
   /** Alle relays — elke peer POST én LUISTERT op allemaal (geen split) */
   const NTFY_SERVERS = ["https://ntfy.sh/", "https://ntfy.adminforge.de/"];
   const HELLO_MS = 2800;
@@ -37,8 +38,8 @@
   const PING_INTERVAL_MS = 20000;
   /** Short poll only during handshake (until connected) */
   const HANDSHAKE_POLL_MS = 2800;
-  const LOCAL_BUS = "dream-memory-duo-v1";
-  const LOCAL_PREFIX = "dream-memory-duo-room-v1-";
+  const LOCAL_BUS = "dream-memory-duo-v2";
+  const LOCAL_PREFIX = "dream-memory-duo-room-v2-";
 
   function randomCode(len = CODE_LEN) {
     let s = "";
@@ -90,6 +91,8 @@
       this._joinTimeout = null;
       this._destroyed = false;
       this._seenIds = new Set();
+      /** Cross-relay dedupe: same logical mid arrives twice (ntfy.sh + adminforge) */
+      this._seenMids = new Set();
       this._since = 0;
       this._pollInFlight = false;
       this._sseAlive = false;
@@ -104,6 +107,15 @@
       this._streamEpoch = 0;
       /** Guest: keep handshake poll until first start */
       this._gotGameStart = false;
+      this._lastRemoteAt = 0;
+    }
+
+    _newMid() {
+      const buf = new Uint8Array(8);
+      crypto.getRandomValues(buf);
+      let s = "";
+      for (let i = 0; i < buf.length; i++) s += CODE_CHARS[buf[i] % CODE_CHARS.length];
+      return s;
     }
 
     _servers() {
@@ -274,10 +286,14 @@
 
     _publish(payload) {
       if (!payload || typeof payload !== "object") return;
+      const mid = payload.mid || this._newMid();
       const body = Object.assign({}, payload, {
         from: this.clientId,
         v: PROTOCOL_V,
+        mid,
       });
+      // Own mid: ignore echoes from dual-relay / local loop
+      this._seenMids.add(mid);
       this._publishLocal(body);
       this._publishRemote(body);
     }
@@ -309,13 +325,13 @@
 
     _startHandshakePoll() {
       this._stopHandshakePoll();
-      this._pollOnce();
+      this._pollOnce({ handshakeOnly: true });
       this._handshakePollTimer = window.setInterval(() => {
         if (!this._needsHandshakePoll()) {
           this._stopHandshakePoll();
           return;
         }
-        this._pollOnce();
+        this._pollOnce({ handshakeOnly: true });
       }, HANDSHAKE_POLL_MS);
     }
 
@@ -373,8 +389,17 @@
       if (msgId) {
         if (this._seenIds.has(msgId)) return;
         this._seenIds.add(msgId);
-        if (this._seenIds.size > 120) {
-          this._seenIds = new Set(Array.from(this._seenIds).slice(-60));
+        if (this._seenIds.size > 200) {
+          this._seenIds = new Set(Array.from(this._seenIds).slice(-100));
+        }
+      }
+
+      // Same payload on both relays → different ntfy ids; dedupe on mid
+      if (data.mid) {
+        if (this._seenMids.has(data.mid)) return;
+        this._seenMids.add(data.mid);
+        if (this._seenMids.size > 300) {
+          this._seenMids = new Set(Array.from(this._seenMids).slice(-150));
         }
       }
 
@@ -396,21 +421,27 @@
           this._markConnected(path);
           return;
         }
-        if (type === "start") {
+        if (type === "start" || type === "state") {
           this._markConnected(path);
-          this._markGameStarted();
+          if (type === "start") this._markGameStarted();
           if (typeof this.onMessage === "function") this.onMessage(data);
           return;
         }
       }
 
-      if (type === "start") {
+      if (type === "start" || type === "state") {
         this._markGameStarted();
       }
 
       if (type === "hello" || type === "welcome" || type === "ping") return;
-      // Guest asking for start/round also proves presence — connect host if needed
-      if (type === "start-request" || type === "round-request") {
+      // Guest asking for start/round/state also proves presence
+      if (
+        type === "start-request" ||
+        type === "round-request" ||
+        type === "state-request" ||
+        type === "flip-request" ||
+        type === "rematch-request"
+      ) {
         if (this.role === "host" && !this._connectedPeer) {
           this._publish({ type: "welcome", role: "host" });
           this._markConnected(path);
@@ -442,18 +473,26 @@
       );
     }
 
-    /** One-shot poll during handshake — every non-limited relay */
-    async _pollOnce() {
+    /**
+     * One-shot poll — every non-limited relay.
+     * @param {{ handshakeOnly?: boolean }} [opts]
+     *   handshakeOnly: stop early once peer connected (default handshake path).
+     *   false/omit during catch-up so in-game snapshots niet gemist worden.
+     */
+    async _pollOnce(opts = {}) {
+      const handshakeOnly = opts.handshakeOnly !== false;
       if (this._destroyed || !this.topic || this._pollInFlight) return;
       this._pollInFlight = true;
       try {
+        // since = laatste envelope.time; nooit “nu” zonder lookback bij koude start
         const since =
           this._since > 0
             ? this._since
             : Math.floor(Date.now() / 1000) - 180;
         await Promise.all(
           this._servers().map(async (base) => {
-            if (this._destroyed || this._connectedPeer) return;
+            if (this._destroyed) return;
+            if (handshakeOnly && this._connectedPeer) return;
             if (this._serverLimited(base)) return;
             try {
               const url =
@@ -489,6 +528,11 @@
       } finally {
         this._pollInFlight = false;
       }
+    }
+
+    /** In-game catch-up poll (beide relays, negeert connected-gate). */
+    pollCatchUp() {
+      return this._pollOnce({ handshakeOnly: false });
     }
 
     /**
@@ -629,6 +673,7 @@
         this.destroy();
         this._destroyed = false;
         this._seenIds = new Set();
+        this._seenMids = new Set();
         // Look back enough to catch a guest hello that landed while we spun up
         this._since = Math.floor(Date.now() / 1000) - 120;
         this._rateLimitedUntil = {};
@@ -682,6 +727,7 @@
         this.destroy();
         this._destroyed = false;
         this._seenIds = new Set();
+        this._seenMids = new Set();
         this._since = Math.floor(Date.now() / 1000) - 180;
         this._rateLimitedUntil = {};
         this._gotGameStart = false;
@@ -801,8 +847,10 @@
       this.topic = null;
       this.clientId = null;
       this._seenIds = new Set();
+      this._seenMids = new Set();
       this._pollInFlight = false;
       this._rateLimitedUntil = {};
+      this._lastRemoteAt = 0;
     }
   }
 
