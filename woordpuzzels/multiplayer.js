@@ -6,7 +6,7 @@
    * Werkt sinds 2026023/2026024 voor: PC-tabs én gsm ↔ S12.
    * 2026030: dual-relay (publish+listen op ALLE ntfy-servers) — geen gesplitste
    *          failover meer, wél redundantie als één relay 429 geeft.
-   * 2026033: guest blijft pollen tot startwoord binnen is (niet stoppen bij welcome).
+   * 2026034: guest blijft pollen tot startwoord binnen is (niet stoppen bij welcome).
    *
    * HOU DIT ZO BIJ UPDATES:
    * 1) Zelfde browser/tabs: BroadcastChannel + localStorage (lokaal, geen ntfy).
