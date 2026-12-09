@@ -913,11 +913,56 @@
     }, waitMs);
   }
 
+  /**
+   * Altijd DOM uit lokale model-arrays tekenen.
+   * Host mag hierop nooit wachten via relay-echo.
+   */
+  function paintDuoBoardFromModel() {
+    const matched = new Set(duoMatchedIndices);
+    const flipped = new Set(duoOpenIndices);
+    boardEl.querySelectorAll(".tile").forEach((t) => {
+      if (!(t instanceof HTMLElement) || t.classList.contains("is-filler")) return;
+      const idx = Number(t.dataset.index);
+      const isMatched = matched.has(idx);
+      const isFlipped = isMatched || flipped.has(idx);
+      t.classList.toggle("is-matched", isMatched);
+      t.classList.toggle("is-flipped", isFlipped);
+      t.disabled = isMatched;
+      if (isMatched) t.setAttribute("aria-label", `Match: ${t.dataset.symbol}`);
+      else if (isFlipped) t.setAttribute("aria-label", `Open: ${t.dataset.symbol}`);
+      else t.setAttribute("aria-label", "Gesloten tegel");
+    });
+
+    firstTile =
+      duoOpenIndices.length === 1
+        ? /** @type {HTMLButtonElement | null} */ (
+            boardEl.querySelector(`.tile[data-index="${duoOpenIndices[0]}"]`)
+          )
+        : null;
+
+    const resolving =
+      duoPhase === "resolve_wait" ||
+      (duoLockUntil > Date.now() && duoOpenIndices.length >= 2);
+    if (isHost) {
+      lockBoard = resolving;
+      guestPendingReqId = null;
+    } else {
+      lockBoard = resolving || Boolean(guestPendingReqId);
+      if (duoLockUntil > 0 && Date.now() >= duoLockUntil && duoOpenIndices.length < 2) {
+        lockBoard = Boolean(guestPendingReqId);
+      }
+    }
+    updateDuoHud();
+    updateDuoLinkHud();
+    armLockWatch();
+  }
+
   function applyAuthorityState(data) {
     if (!data || typeof data !== "object") return false;
     const seq = typeof data.stateSeq === "number" ? data.stateSeq : -1;
-    if (seq >= 0 && seq < lastAppliedStateSeq) return false;
-    if (seq === lastAppliedStateSeq && data.type === "state") {
+    const force = Boolean(data.forcePaint);
+    if (!force && seq >= 0 && seq < lastAppliedStateSeq) return false;
+    if (!force && seq === lastAppliedStateSeq && data.type === "state") {
       // idempotente herhaling — ack opnieuw, geen DOM-churn nodig
       if (!isHost && duo) {
         duo.send({ type: "state-ack", round: duoRound, stateSeq: seq });
@@ -946,57 +991,23 @@
     if (typeof data.hostName === "string" && data.hostName) duoHostName = data.hostName;
     if (typeof data.guestName === "string" && data.guestName) duoGuestName = data.guestName;
 
-    duoMatchedIndices = Array.isArray(data.matched)
-      ? data.matched.map((n) => Number(n))
-      : duoMatchedIndices;
-    duoOpenIndices = Array.isArray(data.flipped)
-      ? data.flipped.map((n) => Number(n))
-      : duoOpenIndices;
-
-    const matched = new Set(duoMatchedIndices);
-    const flipped = new Set(duoOpenIndices);
-    boardEl.querySelectorAll(".tile").forEach((t) => {
-      if (!(t instanceof HTMLElement) || t.classList.contains("is-filler")) return;
-      const idx = Number(t.dataset.index);
-      const isMatched = matched.has(idx);
-      const isFlipped = isMatched || flipped.has(idx);
-      t.classList.toggle("is-matched", isMatched);
-      t.classList.toggle("is-flipped", isFlipped);
-      t.disabled = isMatched;
-      if (isMatched) t.setAttribute("aria-label", `Match: ${t.dataset.symbol}`);
-      else if (isFlipped) t.setAttribute("aria-label", `Open: ${t.dataset.symbol}`);
-      else t.setAttribute("aria-label", "Gesloten tegel");
-    });
-
-    firstTile =
-      duoOpenIndices.length === 1
-        ? /** @type {HTMLButtonElement | null} */ (
-            boardEl.querySelector(`.tile[data-index="${duoOpenIndices[0]}"]`)
-          )
-        : null;
-
-    // Lock hangt nooit van één packet af: snapshot + lockUntil + phase
-    const resolving =
-      duoPhase === "resolve_wait" ||
-      (duoLockUntil > Date.now() && duoOpenIndices.length >= 2);
-    lockBoard = resolving || Boolean(guestPendingReqId);
-    if (duoLockUntil > 0 && Date.now() >= duoLockUntil && duoOpenIndices.length < 2) {
-      lockBoard = Boolean(guestPendingReqId);
+    if (Array.isArray(data.matched)) {
+      duoMatchedIndices = data.matched.map((n) => Number(n));
     }
+    if (Array.isArray(data.flipped)) {
+      duoOpenIndices = data.flipped.map((n) => Number(n));
+    }
+
     if (data.ackOf && guestPendingReqId && data.ackOf === guestPendingReqId) {
       guestPendingReqId = null;
-      if (!resolving) lockBoard = false;
     }
-    // Guest: elke nieuwe state wist pending flip-lock
+    // Guest: elke nieuwere state wist pending flip-lock
     if (!isHost && data.type === "state") {
       guestPendingReqId = null;
-      lockBoard = resolving;
     }
 
     lastStateAt = Date.now();
-    updateDuoHud();
-    updateDuoLinkHud();
-    armLockWatch();
+    paintDuoBoardFromModel();
 
     if (!isHost && duo && seq >= 0) {
       duo.send({ type: "state-ack", round: duoRound, stateSeq: seq });
@@ -1073,12 +1084,14 @@
     duoTurn = duoTurn === "host" ? "guest" : "host";
     lockBoard = false;
     firstTile = null;
-    applyAuthorityState(buildAuthoritySnapshot({ stateSeq: lastAppliedStateSeq }));
+    // Direct lokaal tekenen — niet wachten op eigen relay-echo
+    paintDuoBoardFromModel();
     hostBroadcastState();
   }
 
   /**
    * Host-autoriteit: enige plek die tegels opent/sluit/matched.
+   * Host rendert ALTIJD eerst lokaal; relay-snapshot is alleen voor de guest.
    * @param {"host"|"guest"} role
    * @param {number} index
    * @param {string} [reqId]
@@ -1090,6 +1103,7 @@
     }
     if (reqId) {
       if (appliedReqIds.has(reqId)) {
+        paintDuoBoardFromModel();
         hostBroadcastState({ ackOf: reqId });
         return;
       }
@@ -1099,21 +1113,25 @@
       }
     }
     if (duoTurn !== role) {
+      paintDuoBoardFromModel();
       hostBroadcastState(reqId ? { ackOf: reqId } : undefined);
       return;
     }
     if (duoPhase === "resolve_wait" || Date.now() < duoLockUntil) {
+      paintDuoBoardFromModel();
       hostBroadcastState(reqId ? { ackOf: reqId } : undefined);
       return;
     }
     const idx = Number(index);
     if (!Number.isFinite(idx)) return;
     if (duoMatchedIndices.includes(idx) || duoOpenIndices.includes(idx)) {
+      paintDuoBoardFromModel();
       hostBroadcastState(reqId ? { ackOf: reqId } : undefined);
       return;
     }
     const tile = boardEl.querySelector(`.tile[data-index="${idx}"]`);
     if (!(tile instanceof HTMLElement) || tile.classList.contains("is-filler")) {
+      paintDuoBoardFromModel();
       hostBroadcastState(reqId ? { ackOf: reqId } : undefined);
       return;
     }
@@ -1122,7 +1140,7 @@
     if (duoOpenIndices.length === 1) {
       duoPhase = "one_open";
       lockBoard = false;
-      applyAuthorityState(buildAuthoritySnapshot({ stateSeq: lastAppliedStateSeq }));
+      paintDuoBoardFromModel();
       hostBroadcastState(reqId ? { ackOf: reqId } : undefined);
       return;
     }
@@ -1142,7 +1160,7 @@
       duoPhase = "idle";
       duoLockUntil = 0;
       lockBoard = false;
-      applyAuthorityState(buildAuthoritySnapshot({ stateSeq: lastAppliedStateSeq }));
+      paintDuoBoardFromModel();
       hostBroadcastState(reqId ? { ackOf: reqId } : undefined);
       if (pairsFound >= pairsNeeded) {
         finishDuoGame("clear");
@@ -1153,7 +1171,7 @@
     duoPhase = "resolve_wait";
     duoLockUntil = Date.now() + settings.flipDelayMs;
     lockBoard = true;
-    applyAuthorityState(buildAuthoritySnapshot({ stateSeq: lastAppliedStateSeq }));
+    paintDuoBoardFromModel();
     hostBroadcastState(reqId ? { ackOf: reqId } : undefined);
     clearResolveTimer();
     duoResolveTimer = window.setTimeout(() => {
@@ -1814,12 +1832,8 @@
     }
     const replayBtn = $("btn-clear-replay");
     if (replayBtn) replayBtn.textContent = "Zelfde level opnieuw";
-    // Forceer DOM-render uit start-snapshot (seq mag 0 zijn)
-    const applySeq = lastAppliedStateSeq;
-    lastAppliedStateSeq = -1;
-    applyAuthorityState(
-      Object.assign({}, lastStartPayload, { type: "state", stateSeq: applySeq })
-    );
+    // Direct lokaal tekenen (host/guest) — niet afhankelijk van seq-echo
+    paintDuoBoardFromModel();
     showScreen("play");
     updateDuoHud();
     startTimer();
