@@ -4,11 +4,22 @@
   const SETTINGS_KEY = "woordpuzzels-settings-v1";
   const PLAYERS_KEY = "woordpuzzels-players-v1";
   const CUSTOM_WORDS_KEY = "woordpuzzels-custom-words-v1";
+  const LOCAL_TOP_KEY = "woordpuzzels-top10-local-v1";
   const NAME_MAX = 10;
   const MIN_LEN = 2;
   const MAX_LEN = 8;
   const SCORE_KEYS = ["2", "3", "4", "5", "6", "7", "8", "auto"];
+  const WORD_LENS = [2, 3, 4, 5, 6, 7, 8];
   const KB_ROWS = ["QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM"];
+
+  /**
+   * Gedeelde top 10 via jsonstorage.com (aparte bin t.o.v. memory/schuifspel).
+   * Schrijf-sleutel zit in de client: kan alleen dit top-10-JSON overschrijven.
+   * Keepalive-write als updatedAt > 20 dagen (bin verloopt na 30 dagen stilte).
+   */
+  const REMOTE_BIN_URL = "https://jsonstorage.com/Euuy41uqX9X71J";
+  const REMOTE_BIN_KEY = "ECWuEQwNYzHwN4tXFTGsJURGFZw4Ffhd";
+  const KEEP_ALIVE_MS = 20 * 24 * 60 * 60 * 1000;
 
   const screens = {
     start: document.getElementById("screen-start"),
@@ -91,6 +102,14 @@
   let wordlistEditLen = null;
   /** @type {Set<string>} */
   let wordlistExcluded = new Set();
+  /** Solo-ronde start (performance.now) voor top 10-tijd */
+  let roundStartMs = 0;
+  /** @type {Record<string, Array<{name:string,timeMs:number,attempts:number,at?:string}>>} */
+  let topByLen = emptyTopBoards();
+  let top10LenKey = "5";
+  let remoteOk = false;
+  let remoteMessage = "";
+  let remoteUpdatedAt = "";
 
   /** @type {InstanceType<typeof window.WoordDuo.DuoSession> | null} */
   let duo = null;
@@ -721,6 +740,319 @@
 
   function normalizeName(raw) {
     return String(raw || "").trim().slice(0, NAME_MAX);
+  }
+
+  function formatPlayTime(ms) {
+    const totalSec = Math.max(0, Math.round(Number(ms) / 1000));
+    if (totalSec < 60) return `${totalSec} s`;
+    const m = Math.floor(totalSec / 60);
+    const r = totalSec % 60;
+    return `${m}:${String(r).padStart(2, "0")}`;
+  }
+
+  function emptyTopBoards() {
+    /** @type {Record<string, Array<{name:string,timeMs:number,attempts:number,at?:string}>>} */
+    const o = {};
+    for (const n of WORD_LENS) o[String(n)] = [];
+    return o;
+  }
+
+  function minPlausibleTimeMs(len) {
+    return Math.max(2000, clampLen(len) * 400);
+  }
+
+  function maxPlausibleTimeMs() {
+    return 30 * 60 * 1000;
+  }
+
+  function compareTopEntries(a, b) {
+    if (a.timeMs !== b.timeMs) return a.timeMs - b.timeMs;
+    const aa = Number(a.attempts) || 0;
+    const ba = Number(b.attempts) || 0;
+    if (aa !== ba) return aa - ba;
+    const atA = a.at ? Date.parse(a.at) : Number.POSITIVE_INFINITY;
+    const atB = b.at ? Date.parse(b.at) : Number.POSITIVE_INFINITY;
+    return atA - atB;
+  }
+
+  function sanitizeTopEntry(raw, lenKey) {
+    if (!raw || typeof raw !== "object") return null;
+    const lenNum = Math.floor(Number(lenKey));
+    if (!(lenNum >= MIN_LEN && lenNum <= MAX_LEN)) return null;
+    const len = lenNum;
+    const name = normalizeName(raw.name);
+    const timeMs = Math.round(Number(raw.timeMs));
+    const attempts = Math.floor(Number(raw.attempts));
+    if (!name) return null;
+    if (!(timeMs > 0)) return null;
+    if (timeMs < minPlausibleTimeMs(len)) return null;
+    if (timeMs > maxPlausibleTimeMs()) return null;
+    if (!(attempts > 0) || attempts > 12) return null;
+    const at = typeof raw.at === "string" ? raw.at : undefined;
+    return at ? { name, timeMs, attempts, at } : { name, timeMs, attempts };
+  }
+
+  function sanitizeTopBoards(data) {
+    const out = emptyTopBoards();
+    const src =
+      data && typeof data === "object" && data.boards && typeof data.boards === "object"
+        ? data.boards
+        : data && typeof data === "object"
+          ? data
+          : {};
+    for (const n of WORD_LENS) {
+      const key = String(n);
+      const list = Array.isArray(src[key]) ? src[key] : [];
+      const cleaned = [];
+      for (const item of list) {
+        const e = sanitizeTopEntry(item, key);
+        if (e) cleaned.push(e);
+      }
+      cleaned.sort(compareTopEntries);
+      out[key] = cleaned.slice(0, 10);
+    }
+    return out;
+  }
+
+  function mergeTopBoards(a, b) {
+    const out = emptyTopBoards();
+    for (const n of WORD_LENS) {
+      const key = String(n);
+      const map = new Map();
+      for (const e of [...(a[key] || []), ...(b[key] || [])]) {
+        const prev = map.get(e.name);
+        if (!prev || compareTopEntries(e, prev) < 0) map.set(e.name, e);
+      }
+      out[key] = [...map.values()].sort(compareTopEntries).slice(0, 10);
+    }
+    return out;
+  }
+
+  function loadLocalTop() {
+    try {
+      const raw = localStorage.getItem(LOCAL_TOP_KEY);
+      if (!raw) return emptyTopBoards();
+      return sanitizeTopBoards(JSON.parse(raw));
+    } catch {
+      return emptyTopBoards();
+    }
+  }
+
+  function saveLocalTop(boards) {
+    try {
+      localStorage.setItem(LOCAL_TOP_KEY, JSON.stringify({ v: 1, boards }));
+    } catch {
+      /* ignore */
+    }
+  }
+
+  function setLeaderboardStatus(msg) {
+    remoteMessage = msg || "";
+    const el = document.getElementById("leaderboard-status");
+    if (el) el.textContent = remoteMessage;
+    const sync = document.getElementById("top10-sync");
+    if (sync) sync.textContent = remoteMessage;
+  }
+
+  async function fetchRemoteTop() {
+    const bust = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const res = await fetch(`${REMOTE_BIN_URL}?_=${bust}`, {
+      cache: "no-store",
+      headers: { Accept: "application/json" },
+    });
+    if (!res.ok) throw new Error(`GET ${res.status}`);
+    const json = await res.json();
+    if (json && typeof json.updatedAt === "string") remoteUpdatedAt = json.updatedAt;
+    return { boards: sanitizeTopBoards(json), updatedAt: remoteUpdatedAt };
+  }
+
+  async function putRemoteTop(boards) {
+    const body = JSON.stringify({
+      v: 1,
+      game: "woordpuzzels-top10",
+      boards,
+      updatedAt: new Date().toISOString(),
+    });
+    const res = await fetch(REMOTE_BIN_URL, {
+      method: "PUT",
+      cache: "no-store",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Bin-Key": REMOTE_BIN_KEY,
+      },
+      body,
+    });
+    if (!res.ok) throw new Error(`PUT ${res.status}`);
+    remoteUpdatedAt = JSON.parse(body).updatedAt;
+  }
+
+  async function refreshTop10({ silent } = { silent: false }) {
+    const local = loadLocalTop();
+    topByLen = local;
+    try {
+      const remote = await fetchRemoteTop();
+      topByLen = mergeTopBoards(remote.boards, local);
+      saveLocalTop(topByLen);
+      const age = remote.updatedAt
+        ? Date.now() - Date.parse(remote.updatedAt)
+        : Number.POSITIVE_INFINITY;
+      if (!Number.isFinite(age) || age >= KEEP_ALIVE_MS) {
+        try {
+          await putRemoteTop(topByLen);
+        } catch {
+          /* keepalive mag falen */
+        }
+      }
+      remoteOk = true;
+      setLeaderboardStatus("Top 10 online (gedeeld).");
+    } catch (err) {
+      remoteOk = false;
+      topByLen = local;
+      setLeaderboardStatus(
+        "Online top 10 niet bereikbaar — lokale top 10 als reserve."
+      );
+      if (!silent) console.warn("top10 remote", err);
+    }
+    renderTop10List();
+    return topByLen;
+  }
+
+  async function submitTopScore(len, name, timeMs, attempts) {
+    const key = String(clampLen(len));
+    const entry = sanitizeTopEntry(
+      { name, timeMs, attempts, at: new Date().toISOString() },
+      key
+    );
+    if (!entry) return { rank: null, saved: false };
+
+    const local = loadLocalTop();
+    const mergedLocal = mergeTopBoards(local, {
+      ...emptyTopBoards(),
+      [key]: [entry],
+    });
+    saveLocalTop(mergedLocal);
+    topByLen = mergedLocal;
+
+    let rank =
+      mergedLocal[key].findIndex(
+        (e) => e.name === entry.name && e.timeMs === entry.timeMs
+      ) + 1;
+    const rankEl = document.getElementById("result-rank");
+
+    try {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const remote = await fetchRemoteTop();
+        const next = mergeTopBoards(remote.boards, {
+          ...emptyTopBoards(),
+          [key]: [entry],
+        });
+        await putRemoteTop(next);
+        topByLen = mergeTopBoards(next, mergedLocal);
+        saveLocalTop(topByLen);
+        remoteOk = true;
+        setLeaderboardStatus("Top 10 online (gedeeld).");
+        rank =
+          topByLen[key].findIndex(
+            (e) => e.name === entry.name && e.timeMs === entry.timeMs
+          ) + 1;
+        break;
+      }
+    } catch {
+      remoteOk = false;
+      setLeaderboardStatus(
+        "Score lokaal bewaard — online top 10 niet bereikbaar."
+      );
+    }
+
+    if (rankEl) {
+      if (rank >= 1 && rank <= 10) {
+        rankEl.hidden = false;
+        rankEl.removeAttribute("hidden");
+        rankEl.textContent = `Je staat op plaats ${rank} in de top 10 voor ${key} letters.`;
+      } else {
+        rankEl.hidden = true;
+        rankEl.setAttribute("hidden", "");
+        rankEl.textContent = "";
+      }
+    }
+    renderTop10List();
+    return { rank, saved: true };
+  }
+
+  function renderTop10List() {
+    const list = document.getElementById("top10-list");
+    const empty = document.getElementById("top10-empty");
+    const lead = document.getElementById("top10-lead");
+    if (!list) return;
+    const key = top10LenKey;
+    const rows = topByLen[key] || [];
+    if (lead) {
+      lead.textContent =
+        `Top 10 voor ${key} letters — tijd tot het woord geraden is (solo). Laagste tijd wint.`;
+    }
+    list.innerHTML = "";
+    rows.forEach((e, i) => {
+      const li = document.createElement("li");
+      li.innerHTML =
+        `<span class="top10-rank">${i + 1}.</span>` +
+        `<span class="top10-name"></span>` +
+        `<span class="top10-score"></span>`;
+      li.querySelector(".top10-name").textContent = e.name;
+      li.querySelector(".top10-score").textContent = formatPlayTime(e.timeMs);
+      list.appendChild(li);
+    });
+    if (empty) {
+      empty.hidden = rows.length > 0;
+      if (rows.length === 0) empty.removeAttribute("hidden");
+      else empty.setAttribute("hidden", "");
+    }
+  }
+
+  function openTop10(preferLen) {
+    const overlay = document.getElementById("top10-overlay");
+    const chips = document.getElementById("top10-size-chips");
+    if (preferLen != null) top10LenKey = String(clampLen(preferLen));
+    if (chips) {
+      chips.innerHTML = "";
+      for (const n of WORD_LENS) {
+        const key = String(n);
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className =
+          "length-chip" + (key === top10LenKey ? " is-selected" : "");
+        btn.dataset.length = key;
+        btn.setAttribute("aria-pressed", key === top10LenKey ? "true" : "false");
+        btn.textContent = key;
+        btn.addEventListener("click", () => {
+          top10LenKey = key;
+          chips.querySelectorAll(".length-chip").forEach((el) => {
+            const on = el.dataset.length === top10LenKey;
+            el.classList.toggle("is-selected", on);
+            el.setAttribute("aria-pressed", on ? "true" : "false");
+          });
+          renderTop10List();
+        });
+        chips.appendChild(btn);
+      }
+    }
+    renderTop10List();
+    if (overlay) {
+      overlay.hidden = false;
+      overlay.removeAttribute("hidden");
+    }
+    refreshTop10({ silent: true }).catch(() => {});
+  }
+
+  function closeTop10() {
+    const overlay = document.getElementById("top10-overlay");
+    if (!overlay) return;
+    overlay.hidden = true;
+    overlay.setAttribute("hidden", "");
+  }
+
+  function getRoundElapsedMs() {
+    if (!roundStartMs) return 0;
+    return Math.max(1, Math.round(performance.now() - roundStartMs));
   }
 
   function clampLen(n) {
@@ -1443,6 +1775,7 @@
     knownLetters = Array(len).fill(null);
     keyState = {};
     finished = false;
+    roundStartMs = performance.now();
     if (mode === "duo") {
       applyDuoTurnLock();
       const sharedEnds =
@@ -1519,6 +1852,12 @@
       secret ||
       "";
     setResultWord(answer);
+    const rankEl = document.getElementById("result-rank");
+    if (rankEl && !(won && mode === "solo")) {
+      rankEl.hidden = true;
+      rankEl.setAttribute("hidden", "");
+      rankEl.textContent = "";
+    }
 
     if (custom && (custom.title || custom.detail)) {
       els.resultTitle.textContent = custom.title || (won ? "Gewonnen!" : "Verloren");
@@ -1565,12 +1904,17 @@
     const attemptsUsed = row + 1;
     const len = secret.length;
     const pts = pointsForWin(len, attemptsUsed);
+    const elapsedMs = getRoundElapsedMs();
     if (mode === "solo") {
       addScore(pts);
       if (lengthMode === "auto") {
         progressiveLen = Math.min(MAX_LEN, progressiveLen + 1);
       }
       saveProgress();
+      top10LenKey = String(len);
+      if (currentPlayer) {
+        submitTopScore(len, currentPlayer, elapsedMs, attemptsUsed).catch(() => {});
+      }
     }
     if (mode === "duo") {
       finishDuoRound({ winnerRole: myDuoRole() });
@@ -1580,7 +1924,13 @@
         word: secret,
       });
     } else {
-      showResult(true, pts);
+      showResult(true, pts, {
+        title: "Gewonnen!",
+        detail: `Opgelost in ${formatPlayTime(elapsedMs)} (${attemptsUsed} ${
+          attemptsUsed === 1 ? "poging" : "pogingen"
+        }). +${pts} punten. Tijd = vanaf start tot correct geraden.`,
+        word: secret,
+      });
     }
   }
 
@@ -2529,10 +2879,20 @@
 
   window.addEventListener("keydown", onPhysicalKey);
 
+  document.getElementById("btn-top10")?.addEventListener("click", () => openTop10());
+  document.getElementById("btn-top10-close")?.addEventListener("click", () => closeTop10());
+  document.getElementById("btn-top10-refresh")?.addEventListener("click", () => {
+    refreshTop10({ silent: false }).catch(() => {});
+  });
+  document.getElementById("btn-result-top10")?.addEventListener("click", () => {
+    openTop10(secret ? secret.length : playWordLen);
+  });
+
   buildKeyboard();
   syncLengthChips();
   syncWordlistButton();
   showScreen("start");
+  refreshTop10({ silent: true }).catch(() => {});
 
   // Auto-login laatste speler, anders registratie vragen
   const bootStore = loadPlayersStore();
@@ -2545,4 +2905,18 @@
   } else {
     showAuthOverlay("switch");
   }
+
+  /** Test-hook (Playwright). */
+  window.__woordTest = {
+    refreshTop10,
+    submitTopScore,
+    getRoundElapsedMs,
+    openTop10,
+    startRoundWithSecret: (word) => {
+      mode = "solo";
+      lengthMode = clampLen(String(word || "").length);
+      startRound(String(word || "").toUpperCase());
+      showScreen("play");
+    },
+  };
 })();
