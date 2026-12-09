@@ -1,11 +1,13 @@
 (() => {
   "use strict";
 
-  /** Gedeeld met Memory op dezelfde origin (zelfde wachtwoord-hash). */
+  /** Gedeeld met Memory/Woordpuzzels op dezelfde origin (zelfde wachtwoord-hash). */
   const PLAYERS_KEY = "dream-memory-players-v1";
   const SETTINGS_KEY = "schuifspel-settings-v1";
   const LOCAL_TOP_KEY = "schuifspel-top10-local-v1";
   const NAME_MAX = 10;
+  const GAME_ID = "schuifspel";
+  const GAME_NAME = "Schuifspel";
   const BOARD_SIZES = [4, 5, 6, 7, 8];
   const START_NUMBER = 10;
 
@@ -23,8 +25,10 @@
   let settings = loadSettings();
   /** @type {string | null} */
   let currentPlayer = null;
-  /** @type {"boot" | "switch"} */
+  /** @type {"boot" | "switch" | "email"} */
   let authMode = "boot";
+  /** @type {string | null} */
+  let pendingEmailPlayer = null;
   let boardSize = 4;
   /** @type {(number | null)[]} flat row-major; null = leeg */
   let tiles = [];
@@ -83,6 +87,9 @@
   }
 
   function loadPlayersStore() {
+    if (window.DreamPlayerAuth?.loadPlayersStore) {
+      return window.DreamPlayerAuth.loadPlayersStore();
+    }
     try {
       const raw = localStorage.getItem(PLAYERS_KEY);
       if (!raw) return { lastPlayer: null, accounts: {} };
@@ -98,7 +105,45 @@
   }
 
   function savePlayersStore(store) {
+    if (window.DreamPlayerAuth?.savePlayersStore) {
+      window.DreamPlayerAuth.savePlayersStore(store);
+      return;
+    }
     localStorage.setItem(PLAYERS_KEY, JSON.stringify(store));
+  }
+
+  function accountHasEmail(account) {
+    if (window.DreamPlayerAuth?.accountHasEmail) {
+      return window.DreamPlayerAuth.accountHasEmail(account);
+    }
+    return !!(account && typeof account.email === "string" && account.email.includes("@"));
+  }
+
+  function validateAuthEmail(raw) {
+    if (window.DreamPlayerAuth?.validateEmail) {
+      return window.DreamPlayerAuth.validateEmail(raw);
+    }
+    const email = String(raw || "").trim().toLowerCase();
+    if (!email) return { ok: false, error: "Vul een e-mailadres in." };
+    return { ok: true, email };
+  }
+
+  function notifyPlayerRegistration(store, playerName, email) {
+    if (!window.DreamPlayerAuth?.notifyRegistration) return;
+    window.DreamPlayerAuth
+      .notifyRegistration({
+        gameId: GAME_ID,
+        gameName: GAME_NAME,
+        playerName,
+        email,
+        store,
+      })
+      .catch(() => {});
+  }
+
+  function findAccountName(store, name) {
+    const lower = name.toLowerCase();
+    return Object.keys(store.accounts).find((k) => k.toLowerCase() === lower) || null;
   }
 
   async function hashPassword(name, password) {
@@ -163,6 +208,27 @@
     setPlayerBadges(name);
   }
 
+  function setAuthEmailVisible(show) {
+    const field = $("auth-field-email");
+    const emailInput = /** @type {HTMLInputElement | null} */ ($("auth-email"));
+    if (field) {
+      field.hidden = !show;
+      if (show) field.removeAttribute("hidden");
+      else field.setAttribute("hidden", "");
+    }
+    if (emailInput && !show) emailInput.value = "";
+  }
+
+  function setAuthCredentialsVisible(show) {
+    for (const id of ["auth-field-name", "auth-field-pass"]) {
+      const el = $(id);
+      if (!el) continue;
+      el.hidden = !show;
+      if (show) el.removeAttribute("hidden");
+      else el.setAttribute("hidden", "");
+    }
+  }
+
   function openAuth(mode) {
     authMode = mode;
     const overlay = $("auth-overlay");
@@ -170,19 +236,47 @@
     const lead = $("auth-lead");
     const cancel = $("btn-auth-cancel");
     const err = $("auth-error");
+    const nameInput = /** @type {HTMLInputElement | null} */ ($("auth-name"));
+    const passInput = /** @type {HTMLInputElement | null} */ ($("auth-pass"));
+    const emailInput = /** @type {HTMLInputElement | null} */ ($("auth-email"));
+    const honey = /** @type {HTMLInputElement | null} */ ($("auth-honey"));
     if (err) {
       err.hidden = true;
       err.setAttribute("hidden", "");
       err.textContent = "";
     }
+    if (honey) honey.value = "";
+    if (mode === "email") {
+      setAuthCredentialsVisible(false);
+      setAuthEmailVisible(true);
+      if (emailInput) emailInput.value = "";
+      if (title) title.textContent = "E-mailadres";
+      if (lead)
+        lead.textContent = pendingEmailPlayer
+          ? `Welkom terug, ${pendingEmailPlayer}. Vul één keer je e-mailadres in om verder te spelen.`
+          : "Vul je e-mailadres in om verder te spelen.";
+      if (cancel) {
+        cancel.hidden = true;
+        cancel.setAttribute("hidden", "");
+      }
+      if (overlay) {
+        overlay.hidden = false;
+        overlay.removeAttribute("hidden");
+      }
+      emailInput?.focus();
+      return;
+    }
+    pendingEmailPlayer = null;
+    setAuthCredentialsVisible(true);
+    setAuthEmailVisible(true);
     if (title) {
       title.textContent = mode === "switch" ? "Andere speler" : "Welkom";
     }
     if (lead) {
       lead.textContent =
         mode === "switch"
-          ? "Bestaande naam + wachtwoord = inloggen. Nieuwe naam = nieuwe speler registreren."
-          : "Eerste keer? Kies een naam (max. 10) en een wachtwoord.";
+          ? "Bestaande naam + wachtwoord = inloggen. Nieuwe naam = registreren (dan ook e-mail)."
+          : "Eerste keer? Kies een naam (max. 10), een wachtwoord en je e-mailadres.";
     }
     if (cancel) {
       const showCancel = mode === "switch" && !!currentPlayer;
@@ -190,15 +284,19 @@
       if (showCancel) cancel.removeAttribute("hidden");
       else cancel.setAttribute("hidden", "");
     }
-    const nameInput = /** @type {HTMLInputElement | null} */ ($("auth-name"));
-    const passInput = /** @type {HTMLInputElement | null} */ ($("auth-pass"));
     if (nameInput) nameInput.value = "";
     if (passInput) passInput.value = "";
+    if (emailInput) emailInput.value = "";
     if (overlay) {
       overlay.hidden = false;
       overlay.removeAttribute("hidden");
     }
     nameInput?.focus();
+  }
+
+  function showEmailCapture(name) {
+    pendingEmailPlayer = name;
+    openAuth("email");
   }
 
   function closeAuth() {
@@ -217,8 +315,39 @@
   }
 
   async function submitAuth() {
-    const name = normalizeName(/** @type {HTMLInputElement} */ ($("auth-name")).value);
+    const honey = String(/** @type {HTMLInputElement | null} */ ($("auth-honey"))?.value || "");
+    if (honey) return;
+
+    if (authMode === "email") {
+      const name = pendingEmailPlayer;
+      if (!name) {
+        setAuthError("Geen speler geselecteerd. Log opnieuw in.");
+        return;
+      }
+      const emailCheck = validateAuthEmail(
+        /** @type {HTMLInputElement | null} */ ($("auth-email"))?.value
+      );
+      if (!emailCheck.ok) {
+        setAuthError(emailCheck.error);
+        return;
+      }
+      const store = loadPlayersStore();
+      if (!store.accounts[name]) {
+        setAuthError("Speler niet gevonden. Log opnieuw in.");
+        return;
+      }
+      store.accounts[name].email = emailCheck.email;
+      savePlayersStore(store);
+      notifyPlayerRegistration(store, name, emailCheck.email);
+      pendingEmailPlayer = null;
+      applyPlayerSession(name);
+      closeAuth();
+      return;
+    }
+
+    let name = normalizeName(/** @type {HTMLInputElement} */ ($("auth-name")).value);
     const password = String(/** @type {HTMLInputElement} */ ($("auth-pass")).value || "");
+    const emailRaw = /** @type {HTMLInputElement | null} */ ($("auth-email"))?.value;
     if (!name) {
       setAuthError("Vul een naam in (max. 10 tekens).");
       return;
@@ -229,14 +358,33 @@
     }
     const store = loadPlayersStore();
     const passHash = await hashPassword(name, password);
-    const existing = store.accounts[name];
-    if (existing) {
-      if (existing.passHash !== passHash) {
+    const existingKey = findAccountName(store, name);
+    if (existingKey) {
+      name = existingKey;
+      if (store.accounts[existingKey].passHash !== passHash) {
         setAuthError("Verkeerd wachtwoord voor deze speler.");
         return;
       }
+      if (!accountHasEmail(store.accounts[existingKey])) {
+        showEmailCapture(name);
+        return;
+      }
     } else {
-      store.accounts[name] = { passHash, createdAt: Date.now() };
+      const emailCheck = validateAuthEmail(emailRaw);
+      if (!emailCheck.ok) {
+        setAuthError(emailCheck.error);
+        return;
+      }
+      store.accounts[name] = {
+        passHash,
+        createdAt: Date.now(),
+        email: emailCheck.email,
+      };
+      savePlayersStore(store);
+      notifyPlayerRegistration(store, name, emailCheck.email);
+      applyPlayerSession(name);
+      closeAuth();
+      return;
     }
     savePlayersStore(store);
     applyPlayerSession(name);
@@ -246,6 +394,10 @@
   function bootPlayer() {
     const store = loadPlayersStore();
     if (store.lastPlayer && store.accounts[store.lastPlayer]) {
+      if (!accountHasEmail(store.accounts[store.lastPlayer])) {
+        showEmailCapture(store.lastPlayer);
+        return;
+      }
       applyPlayerSession(store.lastPlayer);
       return;
     }
@@ -782,6 +934,11 @@
       submitAuth().catch(() => setAuthError("Kon niet inloggen. Probeer opnieuw."));
     }
   });
+  $("auth-email")?.addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter") {
+      submitAuth().catch(() => setAuthError("Kon niet inloggen. Probeer opnieuw."));
+    }
+  });
   $("btn-play-home")?.addEventListener("click", () => {
     gameActive = false;
     stopTimer();
@@ -826,5 +983,9 @@
     isSolved: () => isSolved(tiles, boardSize),
     getMoves: () => moves,
     refreshTop10,
+    submitAuth,
+    loadPlayersStore,
+    getCurrentPlayer: () => currentPlayer,
+    getAuthMode: () => authMode,
   };
 })();

@@ -50,14 +50,24 @@
   <div id="auth-overlay" class="auth-overlay" hidden>
     <div class="auth-panel">
       <h2 id="auth-title">Welkom</h2>
-      <p id="auth-lead" class="panel-text">Kies een naam (max. 10 tekens) en een wachtwoord.</p>
-      <label class="field">
+      <p id="auth-lead" class="panel-text">Kies een naam (max. 10 tekens), een wachtwoord en je e-mailadres.</p>
+      <label class="field" id="auth-field-name">
         <span>Naam</span>
         <input id="auth-name" class="text-input" type="text" maxlength="10" autocomplete="username" />
       </label>
-      <label class="field">
+      <label class="field" id="auth-field-pass">
         <span>Wachtwoord</span>
         <input id="auth-pass" class="text-input" type="password" maxlength="64" autocomplete="current-password" />
+      </label>
+      <label class="field" id="auth-field-email" hidden>
+        <span>E-mailadres</span>
+        <input id="auth-email" class="text-input" type="email" maxlength="254" autocomplete="email" inputmode="email" />
+        <p class="field-note">Je e-mailadres gebruiken we alleen voor de aanmelding bij het spel en delen we met de beheerder.</p>
+      </label>
+      <!-- Honeypot tegen spam-bots (FormSubmit _honey) -->
+      <label class="auth-honey" aria-hidden="true">
+        <span>Website</span>
+        <input id="auth-honey" type="text" name="_honey" tabindex="-1" autocomplete="off" />
       </label>
       <p id="auth-error" class="auth-error" hidden></p>
       <div class="cta-row">
@@ -130,7 +140,7 @@
         Online beurt om beurt via internet (of twee tabs op één pc). Maak een kamer, deel de 6-lettercode.
         Zelfde bord voor beiden; wie een paar vindt mag nog een keer. Beide zien live elke omgedraaide tegel.
       </p>
-      <p class="field-note">Beide toestellen: <strong>Nu updaten</strong> tot <strong id="duo-version-hint">2026.0018</strong>. Host-scherm open laten.</p>
+      <p class="field-note">Beide toestellen: <strong>Nu updaten</strong> tot <strong id="duo-version-hint">2026.0019</strong>. Host-scherm open laten.</p>
       <label class="field" id="duo-level-field">
         <span>Level (host kiest)</span>
         <div class="range-row">
@@ -190,7 +200,7 @@
       <p class="hint">Met tijdslimiet aan: latere levels iets minder tijd én meer tegels.</p>
       <div class="field">
         <span>App-versie</span>
-        <p id="app-version-label" class="version-label">Versie 2026.0018</p>
+        <p id="app-version-label" class="version-label">Versie 2026.0019</p>
         <button type="button" id="btn-check-update" class="btn btn-ghost btn-compact">
           Controleren op update
         </button>
@@ -344,6 +354,7 @@
 
   <script src="peerjs.min.js"></script>
   <script src="multiplayer.js"></script>
+  <script src="player-auth.js"></script>
   <script src="game.js"></script>
   <script src="pwa.js"></script>
 </body>

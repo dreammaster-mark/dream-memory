@@ -1,5 +1,5 @@
 /* DRE@M Memory service worker — app shell + assets offline */
-const CACHE_VERSION = "dream-memory-v22-2026.0018";
+const CACHE_VERSION = "dream-memory-v23-2026.0019";
 const SHELL = [
   "./",
   "./index.html",
@@ -7,6 +7,7 @@ const SHELL = [
   "./game.js",
   "./multiplayer.js",
   "./peerjs.min.js",
+  "./player-auth.js",
   "./pwa.js",
   "./manifest.webmanifest",
   "./dream-solutions-logo.png",

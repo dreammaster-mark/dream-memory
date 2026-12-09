@@ -569,6 +569,15 @@ body {
   outline-offset: 1px;
 }
 
+.auth-honey {
+  position: absolute;
+  left: -10000px;
+  top: auto;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
+
 .auth-error {
   margin: 0 0 0.75rem;
   color: var(--red-soft);
@@ -631,6 +640,10 @@ body {
 .field {
   display: block;
   margin-bottom: 1.15rem;
+}
+
+.field[hidden] {
+  display: none !important;
 }
 
 .field > span {

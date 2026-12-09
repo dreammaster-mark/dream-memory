@@ -61,8 +61,8 @@ async function seed(context) {
         JSON.stringify({
           lastPlayer: "HostFuzz",
           accounts: {
-            HostFuzz: { passHash: hostHash, createdAt: Date.now() },
-            GastFuzz: { passHash: guestHash, createdAt: Date.now() },
+            HostFuzz: { passHash: hostHash, createdAt: Date.now(), email: "hostfuzz@example.com" },
+            GastFuzz: { passHash: guestHash, createdAt: Date.now(), email: "gastfuzz@example.com" },
           },
         })
       );

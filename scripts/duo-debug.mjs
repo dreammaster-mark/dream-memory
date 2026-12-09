@@ -14,7 +14,7 @@ const browser=await chromium.launch({headless:true,executablePath:"/usr/local/bi
 const ctx=await browser.newContext();
 const hh=passHash("HostFuzz","testpass1"), gh=passHash("GastFuzz","testpass1");
 await ctx.addInitScript(({hh,gh})=>{
-  localStorage.setItem("dream-memory-players-v1",JSON.stringify({lastPlayer:"HostFuzz",accounts:{HostFuzz:{passHash:hh,createdAt:1},GastFuzz:{passHash:gh,createdAt:1}}}));
+  localStorage.setItem("dream-memory-players-v1",JSON.stringify({lastPlayer:"HostFuzz",accounts:{HostFuzz:{passHash:hh,createdAt:1,email:"hostfuzz@example.com"},GastFuzz:{passHash:gh,createdAt:1,email:"gastfuzz@example.com"}}}));
   localStorage.setItem("dream-memory-settings-v1",JSON.stringify({flipDelayMs:300,startTimeLimitSec:180,timeLimitEnabled:true}));
   localStorage.setItem("dream-memory-install-dismiss-v1","1");
 },{hh,gh});
