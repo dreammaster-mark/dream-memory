@@ -344,6 +344,87 @@ body {
   justify-content: center;
 }
 
+.leaderboard-status {
+  margin: 0 auto 0.75rem;
+  max-width: 34ch;
+  font-size: 0.82rem;
+  color: var(--muted);
+  line-height: 1.35;
+}
+
+.size-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  justify-content: center;
+}
+
+.size-chip {
+  appearance: none;
+  min-height: 44px;
+  min-width: 3.4rem;
+  padding: 0.45rem 0.75rem;
+  border-radius: 10px;
+  border: 1.5px solid rgba(126, 196, 239, 0.35);
+  background: rgba(26, 111, 181, 0.18);
+  color: var(--ink);
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 0.95rem;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.size-chip.is-active,
+.size-chip[aria-pressed="true"] {
+  background: linear-gradient(135deg, var(--red) 0%, var(--red-bright) 100%);
+  border-color: rgba(255, 180, 160, 0.55);
+  color: #fff;
+  box-shadow: 0 6px 16px rgba(198, 40, 40, 0.35);
+}
+
+.top10-panel {
+  max-height: min(90dvh, 640px);
+  overflow: auto;
+}
+
+.top10-list {
+  list-style: none;
+  margin: 0.75rem 0 1rem;
+  padding: 0;
+  text-align: left;
+}
+
+.top10-list li {
+  display: grid;
+  grid-template-columns: 2rem 1fr auto;
+  gap: 0.5rem;
+  align-items: center;
+  padding: 0.55rem 0.15rem;
+  border-bottom: 1px solid rgba(126, 196, 239, 0.12);
+  font-size: 0.98rem;
+}
+
+.top10-rank {
+  font-family: var(--font-display);
+  font-weight: 800;
+  color: var(--blue-glow);
+}
+
+.top10-name {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.top10-score {
+  font-family: var(--font-display);
+  font-weight: 700;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
 .auth-overlay {
   position: fixed;
   inset: 0;

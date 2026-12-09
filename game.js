@@ -9,7 +9,30 @@
   const PLAYERS_KEY = "dream-memory-players-v1";
   const LEGACY_PROGRESS_KEY = "dream-memory-progress-v1";
   const LEGACY_BEST_KEY = "dream-memory-best-attempts-v1";
+  const LOCAL_TOP_KEY = "dream-memory-top10-local-v1";
   const NAME_MAX = 10;
+
+  /**
+   * Gedeelde top 10 via jsonstorage.com (CORS open, geen Walter-account).
+   * Aparte bin t.o.v. schuifspel/woordpuzzels. Schrijf-sleutel zit in de client:
+   * kan alleen dit top-10-JSON overschrijven. Bins verlengen bij elke write;
+   * verlopen na 30 dagen zonder write → keepalive als updatedAt > 20 dagen.
+   */
+  const REMOTE_BIN_URL = "https://jsonstorage.com/X0tDzmhEcQVsgB";
+  const REMOTE_BIN_KEY = "LQ8-81uiz_NYpPkSF3BgtABsVmrd9iZk";
+  const KEEP_ALIVE_MS = 20 * 24 * 60 * 60 * 1000;
+  /** Standaard roosters voor chips (late levels kunnen extra keys toevoegen). */
+  const DEFAULT_GRID_KEYS = [
+    "4x4",
+    "4x5",
+    "4x6",
+    "4x7",
+    "5x8",
+    "5x9",
+    "5x10",
+    "5x11",
+    "5x12",
+  ];
 
   /** Pair symbols — original shapes/emoji, no copyrighted characters */
   const SYMBOLS = [
@@ -61,6 +84,14 @@
   let menuFromStart = false;
   /** @type {number | null} level gekozen in menu, wacht op bevestiging */
   let pendingMenuLevel = null;
+  /** @type {Record<string, Array<{name:string,timeMs:number,moves:number,at?:string}>>} */
+  let topByGrid = emptyTopBoards();
+  /** Geselecteerd rooster in Top 10-overlay */
+  let top10GridKey = "4x4";
+  let remoteOk = false;
+  let remoteMessage = "";
+  /** Laatst bekende remote updatedAt (ISO) voor keepalive */
+  let remoteUpdatedAt = "";
 
   /** @type {"solo" | "duo"} */
   let mode = "solo";
@@ -473,6 +504,356 @@
     return `${m}:${String(r).padStart(2, "0")}`;
   }
 
+  function formatPlayTime(ms) {
+    const totalSec = Math.max(0, Math.round(Number(ms) / 1000));
+    if (totalSec < 60) return `${totalSec} s`;
+    const m = Math.floor(totalSec / 60);
+    const r = totalSec % 60;
+    return `${m}:${String(r).padStart(2, "0")}`;
+  }
+
+  function gridKeyFromDims(c, r) {
+    return `${c}x${r}`;
+  }
+
+  function formatGridKey(key) {
+    const parts = String(key || "").split("x");
+    if (parts.length !== 2) return String(key || "");
+    return `${parts[0]}×${parts[1]}`;
+  }
+
+  function parseGridKey(key) {
+    const parts = String(key || "").toLowerCase().split("x");
+    const c = Math.floor(Number(parts[0]));
+    const r = Math.floor(Number(parts[1]));
+    if (!(c >= 2 && r >= 2 && (c * r) % 2 === 0)) return null;
+    return { cols: c, rows: r };
+  }
+
+  function emptyTopBoards() {
+    /** @type {Record<string, Array<{name:string,timeMs:number,moves:number,at?:string}>>} */
+    const o = {};
+    for (const k of DEFAULT_GRID_KEYS) o[k] = [];
+    return o;
+  }
+
+  function allGridKeys(boards) {
+    const set = new Set(DEFAULT_GRID_KEYS);
+    if (boards && typeof boards === "object") {
+      for (const k of Object.keys(boards)) {
+        if (parseGridKey(k)) set.add(k);
+      }
+    }
+    return [...set].sort((a, b) => {
+      const pa = parseGridKey(a);
+      const pb = parseGridKey(b);
+      if (!pa || !pb) return a.localeCompare(b);
+      return pa.cols - pb.cols || pa.rows - pb.rows;
+    });
+  }
+
+  function minPlausibleTimeMs(cols, rows) {
+    const pairs = (cols * rows) / 2;
+    // Absolute ondergrens: ~0,25 s per paar (anti-cheat / onzin)
+    return Math.max(1000, Math.floor(pairs * 250));
+  }
+
+  function maxPlausibleTimeMs() {
+    return 30 * 60 * 1000;
+  }
+
+  function normalizeName(raw) {
+    return String(raw || "").trim().slice(0, NAME_MAX);
+  }
+
+  function compareTopEntries(a, b) {
+    if (a.timeMs !== b.timeMs) return a.timeMs - b.timeMs;
+    const ma = Number(a.moves) || 0;
+    const mb = Number(b.moves) || 0;
+    if (ma !== mb) return ma - mb;
+    const atA = a.at ? Date.parse(a.at) : Number.POSITIVE_INFINITY;
+    const atB = b.at ? Date.parse(b.at) : Number.POSITIVE_INFINITY;
+    return atA - atB;
+  }
+
+  function sanitizeTopEntry(raw, gridKey) {
+    if (!raw || typeof raw !== "object") return null;
+    const dims = parseGridKey(gridKey);
+    if (!dims) return null;
+    const name = normalizeName(raw.name);
+    const timeMs = Math.round(Number(raw.timeMs));
+    const moves = Math.floor(Number(raw.moves));
+    if (!name) return null;
+    if (!(timeMs > 0)) return null;
+    if (timeMs < minPlausibleTimeMs(dims.cols, dims.rows)) return null;
+    if (timeMs > maxPlausibleTimeMs()) return null;
+    if (!(moves > 0) || moves > dims.cols * dims.rows * 40) return null;
+    const at = typeof raw.at === "string" ? raw.at : undefined;
+    return at ? { name, timeMs, moves, at } : { name, timeMs, moves };
+  }
+
+  function sanitizeTopBoards(data) {
+    const out = emptyTopBoards();
+    const src =
+      data && typeof data === "object" && data.boards && typeof data.boards === "object"
+        ? data.boards
+        : data && typeof data === "object"
+          ? data
+          : {};
+    for (const key of Object.keys(src)) {
+      if (!parseGridKey(key)) continue;
+      const list = Array.isArray(src[key]) ? src[key] : [];
+      const cleaned = [];
+      for (const item of list) {
+        const e = sanitizeTopEntry(item, key);
+        if (e) cleaned.push(e);
+      }
+      cleaned.sort(compareTopEntries);
+      out[key] = cleaned.slice(0, 10);
+    }
+    return out;
+  }
+
+  function mergeTopBoards(a, b) {
+    const keys = new Set([...allGridKeys(a), ...allGridKeys(b)]);
+    /** @type {Record<string, Array<{name:string,timeMs:number,moves:number,at?:string}>>} */
+    const out = emptyTopBoards();
+    for (const key of keys) {
+      const map = new Map();
+      for (const e of [...(a[key] || []), ...(b[key] || [])]) {
+        const prev = map.get(e.name);
+        if (!prev || compareTopEntries(e, prev) < 0) map.set(e.name, e);
+      }
+      out[key] = [...map.values()].sort(compareTopEntries).slice(0, 10);
+    }
+    return out;
+  }
+
+  function loadLocalTop() {
+    try {
+      const raw = localStorage.getItem(LOCAL_TOP_KEY);
+      if (!raw) return emptyTopBoards();
+      return sanitizeTopBoards(JSON.parse(raw));
+    } catch {
+      return emptyTopBoards();
+    }
+  }
+
+  function saveLocalTop(boards) {
+    try {
+      localStorage.setItem(LOCAL_TOP_KEY, JSON.stringify({ v: 1, boards }));
+    } catch {
+      /* ignore quota */
+    }
+  }
+
+  function setLeaderboardStatus(msg) {
+    remoteMessage = msg || "";
+    const el = $("leaderboard-status");
+    if (el) el.textContent = remoteMessage;
+    const sync = $("top10-sync");
+    if (sync) sync.textContent = remoteMessage;
+  }
+
+  async function fetchRemoteTop() {
+    const bust = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const res = await fetch(`${REMOTE_BIN_URL}?_=${bust}`, {
+      cache: "no-store",
+      headers: { Accept: "application/json" },
+    });
+    if (!res.ok) throw new Error(`GET ${res.status}`);
+    const json = await res.json();
+    if (json && typeof json.updatedAt === "string") remoteUpdatedAt = json.updatedAt;
+    return { boards: sanitizeTopBoards(json), updatedAt: remoteUpdatedAt };
+  }
+
+  async function putRemoteTop(boards) {
+    const body = JSON.stringify({
+      v: 1,
+      game: "dream-memory-top10",
+      boards,
+      updatedAt: new Date().toISOString(),
+    });
+    const res = await fetch(REMOTE_BIN_URL, {
+      method: "PUT",
+      cache: "no-store",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Bin-Key": REMOTE_BIN_KEY,
+      },
+      body,
+    });
+    if (!res.ok) throw new Error(`PUT ${res.status}`);
+    remoteUpdatedAt = JSON.parse(body).updatedAt;
+  }
+
+  async function refreshTop10({ silent } = { silent: false }) {
+    const local = loadLocalTop();
+    topByGrid = local;
+    try {
+      const remote = await fetchRemoteTop();
+      topByGrid = mergeTopBoards(remote.boards, local);
+      saveLocalTop(topByGrid);
+      const age = remote.updatedAt
+        ? Date.now() - Date.parse(remote.updatedAt)
+        : Number.POSITIVE_INFINITY;
+      // Keepalive: verleng bin vóór 30-dagen-verval als >20 dagen stil
+      if (!Number.isFinite(age) || age >= KEEP_ALIVE_MS) {
+        try {
+          await putRemoteTop(topByGrid);
+        } catch {
+          /* lezen lukte; keepalive mag falen */
+        }
+      }
+      remoteOk = true;
+      setLeaderboardStatus("Top 10 online (gedeeld).");
+    } catch (err) {
+      remoteOk = false;
+      topByGrid = local;
+      setLeaderboardStatus(
+        "Online top 10 niet bereikbaar — lokale top 10 als reserve."
+      );
+      if (!silent) console.warn("top10 remote", err);
+    }
+    renderTop10List();
+    return topByGrid;
+  }
+
+  async function submitTopScore(gridKey, name, timeMs, moves) {
+    const entry = sanitizeTopEntry(
+      { name, timeMs, moves, at: new Date().toISOString() },
+      gridKey
+    );
+    if (!entry) return { rank: null, saved: false };
+
+    const local = loadLocalTop();
+    const mergedLocal = mergeTopBoards(local, {
+      ...emptyTopBoards(),
+      [gridKey]: [entry],
+    });
+    saveLocalTop(mergedLocal);
+    topByGrid = mergedLocal;
+
+    let rank =
+      mergedLocal[gridKey].findIndex(
+        (e) => e.name === entry.name && e.timeMs === entry.timeMs
+      ) + 1;
+    const rankEl = $("clear-rank");
+
+    try {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const remote = await fetchRemoteTop();
+        const next = mergeTopBoards(remote.boards, {
+          ...emptyTopBoards(),
+          [gridKey]: [entry],
+        });
+        await putRemoteTop(next);
+        topByGrid = mergeTopBoards(next, mergedLocal);
+        saveLocalTop(topByGrid);
+        remoteOk = true;
+        setLeaderboardStatus("Top 10 online (gedeeld).");
+        rank =
+          topByGrid[gridKey].findIndex(
+            (e) => e.name === entry.name && e.timeMs === entry.timeMs
+          ) + 1;
+        break;
+      }
+    } catch {
+      remoteOk = false;
+      setLeaderboardStatus(
+        "Score lokaal bewaard — online top 10 niet bereikbaar."
+      );
+    }
+
+    if (rankEl) {
+      if (rank >= 1 && rank <= 10) {
+        rankEl.hidden = false;
+        rankEl.removeAttribute("hidden");
+        rankEl.textContent = `Je staat op plaats ${rank} in de top 10 voor ${formatGridKey(gridKey)}.`;
+      } else {
+        rankEl.hidden = true;
+        rankEl.setAttribute("hidden", "");
+        rankEl.textContent = "";
+      }
+    }
+    renderTop10List();
+    return { rank, saved: true };
+  }
+
+  function renderTop10List() {
+    const list = $("top10-list");
+    const empty = $("top10-empty");
+    const lead = $("top10-lead");
+    if (!list) return;
+    const key = top10GridKey;
+    const rows = topByGrid[key] || [];
+    if (lead) {
+      lead.textContent = `Top 10 voor ${formatGridKey(key)} — laagste speeltijd is beter (solo).`;
+    }
+    list.innerHTML = "";
+    rows.forEach((e, i) => {
+      const li = document.createElement("li");
+      li.innerHTML =
+        `<span class="top10-rank">${i + 1}.</span>` +
+        `<span class="top10-name"></span>` +
+        `<span class="top10-score"></span>`;
+      li.querySelector(".top10-name").textContent = e.name;
+      li.querySelector(".top10-score").textContent = formatPlayTime(e.timeMs);
+      list.appendChild(li);
+    });
+    if (empty) {
+      empty.hidden = rows.length > 0;
+      if (rows.length === 0) empty.removeAttribute("hidden");
+      else empty.setAttribute("hidden", "");
+    }
+  }
+
+  function openTop10(preferKey) {
+    const overlay = $("top10-overlay");
+    const chips = $("top10-size-chips");
+    if (preferKey && parseGridKey(preferKey)) top10GridKey = preferKey;
+    else if (!parseGridKey(top10GridKey)) top10GridKey = "4x4";
+    if (chips) {
+      chips.innerHTML = "";
+      for (const key of allGridKeys(topByGrid)) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "size-chip" + (key === top10GridKey ? " is-active" : "");
+        btn.dataset.grid = key;
+        btn.setAttribute("aria-pressed", key === top10GridKey ? "true" : "false");
+        btn.textContent = formatGridKey(key);
+        btn.addEventListener("click", () => {
+          top10GridKey = key;
+          chips.querySelectorAll(".size-chip").forEach((el) => {
+            const on = el.dataset.grid === top10GridKey;
+            el.classList.toggle("is-active", on);
+            el.setAttribute("aria-pressed", on ? "true" : "false");
+          });
+          renderTop10List();
+        });
+        chips.appendChild(btn);
+      }
+    }
+    renderTop10List();
+    if (overlay) {
+      overlay.hidden = false;
+      overlay.removeAttribute("hidden");
+    }
+    refreshTop10({ silent: true }).catch(() => {});
+  }
+
+  function closeTop10() {
+    const overlay = $("top10-overlay");
+    if (!overlay) return;
+    overlay.hidden = true;
+    overlay.setAttribute("hidden", "");
+  }
+
+  function getPlayElapsedMs() {
+    if (!levelStartMs) return 0;
+    return Math.max(1, Math.round(performance.now() - levelStartMs));
+  }
+
   function formatNlSeconds(sec) {
     const whole = Math.floor(sec);
     const frac = Math.round((sec - whole) * 10);
@@ -568,9 +949,14 @@
       return;
     }
     if (!settings.timeLimitEnabled) {
+      // Geen limiet: toon speeltijd (omhoog tellen) voor score + top 10
       timeLeftMs = levelTimeLimitMs;
-      hudTime.textContent = "∞";
+      hudTime.textContent = formatTime(0);
       hudTime.classList.remove("urgent");
+      timerId = setInterval(() => {
+        const elapsed = performance.now() - levelStartMs;
+        hudTime.textContent = formatTime(elapsed);
+      }, 200);
       return;
     }
     timerId = setInterval(() => {
@@ -1482,6 +1868,7 @@
       return;
     }
     gameActive = false;
+    const elapsedMs = getPlayElapsedMs();
     stopTimer();
     boardEl.classList.add("level-clear-pulse");
     const pts = scoreForClear();
@@ -1505,13 +1892,19 @@
 
     $("clear-title").textContent = `Level ${level} gehaald!`;
     const timeBit = settings.timeLimitEnabled
-      ? `resterende tijd ${formatTime(timeLeftMs)}`
-      : "zonder tijdslimiet";
+      ? `resterende tijd ${formatTime(timeLeftMs)} · speeltijd ${formatPlayTime(elapsedMs)}`
+      : `speeltijd ${formatPlayTime(elapsedMs)} (geen limiet)`;
     const movesBit = attempt.isNewBest
       ? `${attempt.current} zetten — nieuw record!`
       : `${attempt.current} zetten (beste: ${attempt.best})`;
     $("clear-detail").textContent =
       `+${pts} punten (${timeBit}). ${movesBit}. Volgend bord: ${formatGrid(gridForLevel(level + 1))}.`;
+    const rankEl = $("clear-rank");
+    if (rankEl) {
+      rankEl.hidden = true;
+      rankEl.setAttribute("hidden", "");
+      rankEl.textContent = "";
+    }
     renderScoreList($("score-list"));
     const nextBtn = $("btn-next-level");
     const replayBtn = $("btn-clear-replay");
@@ -1522,6 +1915,11 @@
     if (replayBtn) {
       replayBtn.hidden = false;
       replayBtn.removeAttribute("hidden");
+    }
+    const gKey = gridKeyFromDims(cols, rows);
+    top10GridKey = gKey;
+    if (currentPlayer) {
+      submitTopScore(gKey, currentPlayer, elapsedMs, levelMoves).catch(() => {});
     }
     window.setTimeout(() => showScreen("clear"), 450);
   }
@@ -1554,7 +1952,9 @@
     levelTimeLimitMs = timeLimitForLevel(level, pairsNeeded);
     timeLeftMs = levelTimeLimitMs;
     hudTime.classList.remove("urgent");
-    hudTime.textContent = settings.timeLimitEnabled ? formatTime(timeLeftMs) : "∞";
+    hudTime.textContent = settings.timeLimitEnabled
+      ? formatTime(timeLeftMs)
+      : formatTime(0);
     gameActive = true;
     saveProgress();
     showScreen("play");
@@ -2430,8 +2830,18 @@
     }
   });
 
+  $("btn-top10")?.addEventListener("click", () => openTop10());
+  $("btn-top10-close")?.addEventListener("click", () => closeTop10());
+  $("btn-top10-refresh")?.addEventListener("click", () => {
+    refreshTop10({ silent: false }).catch(() => {});
+  });
+  $("btn-clear-top10")?.addEventListener("click", () => {
+    openTop10(gridKeyFromDims(cols, rows));
+  });
+
   syncSettingsUI();
   showScreen("start");
+  refreshTop10({ silent: true }).catch(() => {});
 
   // Auto-login laatste speler, anders registratie vragen
   const bootStore = loadPlayersStore();
@@ -2445,4 +2855,18 @@
   } else {
     showAuthOverlay("switch");
   }
+
+  /** Test-hook (Playwright): top 10 + speeltijd. */
+  window.__memoryTest = {
+    refreshTop10,
+    submitTopScore,
+    getPlayElapsedMs,
+    openTop10,
+    isTimeLimitEnabled: () => settings.timeLimitEnabled,
+    setTimeLimitEnabled: (on) => {
+      settings.timeLimitEnabled = !!on;
+      syncTimeToggleUI();
+      saveSettings();
+    },
+  };
 })();

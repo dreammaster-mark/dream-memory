@@ -140,7 +140,7 @@ async function main() {
     const r = await fetch("./version.json", { cache: "no-store" });
     return (await r.json()).version;
   });
-  assert.equal(memVer, "2026.0017");
+  assert.equal(memVer, "2026.0018");
 
   await page.goto("http://127.0.0.1:8765/woordpuzzels/", { waitUntil: "domcontentloaded" });
   assert.ok(await page.locator('a[href="../schuifspel/"]').count());
@@ -148,7 +148,7 @@ async function main() {
     const r = await fetch("./version.json", { cache: "no-store" });
     return (await r.json()).version;
   });
-  assert.equal(wpVer, "2026034");
+  assert.equal(wpVer, "2026035");
 
   await page.goto(BASE, { waitUntil: "domcontentloaded" });
   if (await page.locator("#auth-overlay").isVisible()) {

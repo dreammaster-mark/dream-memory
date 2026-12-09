@@ -98,11 +98,13 @@
           Installeren
         </button>
       </div>
+      <p id="leaderboard-status" class="leaderboard-status" aria-live="polite"></p>
       <div class="cta-row">
         <button type="button" id="btn-start" class="btn btn-primary">Start</button>
         <button type="button" id="btn-duo" class="btn btn-ghost">Twee spelers</button>
         <button type="button" id="btn-new-game" class="btn btn-ghost" hidden>Nieuw spel (level 1)</button>
         <button type="button" id="btn-start-menu" class="btn btn-ghost">Menu</button>
+        <button type="button" id="btn-top10" class="btn btn-ghost">Top 10</button>
         <button type="button" id="btn-settings" class="btn btn-ghost">Instellingen</button>
         <button type="button" id="btn-stop-start" class="btn btn-ghost">Stoppen</button>
       </div>
@@ -128,7 +130,7 @@
         Online beurt om beurt via internet (of twee tabs op één pc). Maak een kamer, deel de 6-lettercode.
         Zelfde bord voor beiden; wie een paar vindt mag nog een keer. Beide zien live elke omgedraaide tegel.
       </p>
-      <p class="field-note">Beide toestellen: <strong>Nu updaten</strong> tot <strong id="duo-version-hint">2026.0017</strong>. Host-scherm open laten.</p>
+      <p class="field-note">Beide toestellen: <strong>Nu updaten</strong> tot <strong id="duo-version-hint">2026.0018</strong>. Host-scherm open laten.</p>
       <label class="field" id="duo-level-field">
         <span>Level (host kiest)</span>
         <div class="range-row">
@@ -188,7 +190,7 @@
       <p class="hint">Met tijdslimiet aan: latere levels iets minder tijd én meer tegels.</p>
       <div class="field">
         <span>App-versie</span>
-        <p id="app-version-label" class="version-label">Versie 2026.0017</p>
+        <p id="app-version-label" class="version-label">Versie 2026.0018</p>
         <button type="button" id="btn-check-update" class="btn btn-ghost btn-compact">
           Controleren op update
         </button>
@@ -293,16 +295,34 @@
     </div>
   </div>
 
+  <!-- TOP 10 -->
+  <div id="top10-overlay" class="auth-overlay" hidden>
+    <div class="auth-panel top10-panel">
+      <h2>Top 10</h2>
+      <p id="top10-lead" class="panel-text">Laagste speeltijd per rooster wint (solo). Gedeeld voor alle spelers.</p>
+      <div id="top10-size-chips" class="size-chips" role="group" aria-label="Rastergrootte top 10"></div>
+      <p id="top10-sync" class="field-note" aria-live="polite"></p>
+      <ol id="top10-list" class="top10-list" aria-label="Top 10"></ol>
+      <p id="top10-empty" class="panel-text" hidden>Nog geen scores voor dit rooster.</p>
+      <div class="cta-row">
+        <button type="button" id="btn-top10-refresh" class="btn btn-ghost btn-compact">Vernieuwen</button>
+        <button type="button" id="btn-top10-close" class="btn btn-primary">Terug</button>
+      </div>
+    </div>
+  </div>
+
   <!-- LEVEL CLEAR -->
   <section id="screen-clear" class="screen overlay-screen" aria-label="Level gehaald" hidden>
     <div class="panel panel-celebrate">
       <p class="eyebrow">Level gehaald</p>
       <h2 id="clear-title">Goed gedaan!</h2>
       <p id="clear-detail" class="panel-text"></p>
+      <p id="clear-rank" class="panel-text" hidden></p>
       <ul id="score-list" class="score-list" aria-label="Levelscores"></ul>
       <div class="cta-row">
         <button type="button" id="btn-next-level" class="btn btn-primary">Volgend level</button>
         <button type="button" id="btn-clear-replay" class="btn btn-ghost">Zelfde level opnieuw</button>
+        <button type="button" id="btn-clear-top10" class="btn btn-ghost">Top 10</button>
         <button type="button" id="btn-clear-home" class="btn btn-ghost">Menu</button>
       </div>
     </div>
