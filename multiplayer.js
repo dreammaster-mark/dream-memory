@@ -2,7 +2,7 @@
   "use strict";
 
   /**
-   * === MEMORY DUO CONNECT 2026.0016 ===
+   * === MEMORY DUO CONNECT 2026.0017 ===
    * Primair: WebRTC data channel via PeerJS (publieke cloud + STUN).
    * Zelfde browser/tabs: BroadcastChannel (geen netwerk).
    * ntfy: ALLEEN nood-signaling (zeer laag volume) als PeerJS niet opent —

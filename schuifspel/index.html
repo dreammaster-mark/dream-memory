@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0a2744" />
+  <meta name="description" content="Schuifspel van DRE@M Solutions — schuif de genummerde tegels op volgorde. Installeerbaar en offline speelbaar." />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Schuifspel" />
+  <title>Schuifspel — DRE@M Solutions</title>
+
+  <!-- Open Graph -->
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://dreammaster-mark.github.io/dream-memory/schuifspel/" />
+  <meta property="og:title" content="Schuifspel — DRE@M Solutions" />
+  <meta property="og:description" content="Schuif genummerde tegels op volgorde. Kies 4×4 tot 8×8. Gedeelde top 10 per bordgrootte. Van DRE@M Solutions." />
+  <meta property="og:image" content="https://dreammaster-mark.github.io/dream-memory/schuifspel/dream-solutions-logo.png" />
+  <meta property="og:image:alt" content="Logo DRE@M Solutions" />
+  <meta property="og:locale" content="nl_BE" />
+  <meta property="og:site_name" content="DRE@M Solutions" />
+
+  <!-- Twitter Card -->
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Schuifspel — DRE@M Solutions" />
+  <meta name="twitter:description" content="Schuif genummerde tegels op volgorde. Kies 4×4 tot 8×8. Gedeelde top 10 per bordgrootte." />
+  <meta name="twitter:image" content="https://dreammaster-mark.github.io/dream-memory/schuifspel/dream-solutions-logo.png" />
+
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="assets/apple-touch-icon.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;600;700;800&family=Sora:wght@400;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+  <link rel="icon" type="image/png" href="assets/icon-192.png" />
+</head>
+<body>
+  <div class="bg-atmosphere" aria-hidden="true"></div>
+
+  <aside id="install-banner" class="install-banner" hidden>
+    <p class="install-title">Toevoegen aan startscherm</p>
+    <p id="install-hint" class="install-hint" hidden></p>
+    <div class="install-actions">
+      <button type="button" id="btn-install" class="btn btn-primary btn-compact" hidden>Installeren</button>
+      <button type="button" id="btn-install-dismiss" class="btn btn-ghost btn-compact">Later</button>
+    </div>
+  </aside>
+
+  <!-- AUTH -->
+  <div id="auth-overlay" class="auth-overlay" hidden>
+    <div class="auth-panel">
+      <h2 id="auth-title">Welkom</h2>
+      <p id="auth-lead" class="panel-text">Kies een naam (max. 10 tekens) en een wachtwoord.</p>
+      <label class="field">
+        <span>Naam</span>
+        <input id="auth-name" class="text-input" type="text" maxlength="10" autocomplete="username" />
+      </label>
+      <label class="field">
+        <span>Wachtwoord</span>
+        <input id="auth-pass" class="text-input" type="password" maxlength="64" autocomplete="current-password" />
+      </label>
+      <p id="auth-error" class="auth-error" hidden></p>
+      <div class="cta-row">
+        <button type="button" id="btn-auth-ok" class="btn btn-primary">Bevestigen</button>
+        <button type="button" id="btn-auth-cancel" class="btn btn-ghost" hidden>Annuleren</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- START -->
+  <section id="screen-start" class="screen screen-start active" aria-label="Startscherm">
+    <p id="player-badge-start" class="player-badge" hidden></p>
+    <div class="hero">
+      <img
+        class="hero-logo"
+        src="assets/dream-solutions-logo.png"
+        alt="DRE@M Solutions"
+        width="180"
+        height="186"
+      />
+      <h1 class="brand">DRE@M Solutions</h1>
+      <p class="tagline">Schuifspel</p>
+      <p class="hero-lead">Schuif de tegels op volgorde. Kies een bord van 4×4 tot 8×8. Minder zetten = beter.</p>
+      <div id="size-chooser" class="size-chooser" aria-label="Bordgrootte">
+        <p class="size-chooser-label">Bordgrootte</p>
+        <div id="size-chips" class="size-chips" role="group">
+          <button type="button" class="size-chip is-active" data-size="4" aria-pressed="true">4×4</button>
+          <button type="button" class="size-chip" data-size="5" aria-pressed="false">5×5</button>
+          <button type="button" class="size-chip" data-size="6" aria-pressed="false">6×6</button>
+          <button type="button" class="size-chip" data-size="7" aria-pressed="false">7×7</button>
+          <button type="button" class="size-chip" data-size="8" aria-pressed="false">8×8</button>
+        </div>
+      </div>
+      <div id="start-update-card" class="start-update-card" hidden>
+        <p class="start-update-title">Update beschikbaar</p>
+        <p id="start-update-detail" class="start-update-detail"></p>
+        <button type="button" id="btn-start-update" class="btn btn-primary btn-compact">
+          Nu updaten
+        </button>
+      </div>
+      <p id="start-uptodate" class="start-uptodate" hidden>Spel up to date</p>
+      <div id="start-install-card" class="start-install-card" hidden>
+        <p class="start-install-title">Toevoegen aan startscherm</p>
+        <p id="start-install-hint" class="start-install-hint">
+          Installeer Schuifspel op je gsm, tablet of pc om offline te spelen.
+        </p>
+        <button type="button" id="btn-start-install" class="btn btn-primary btn-compact">
+          Installeren
+        </button>
+      </div>
+      <p id="leaderboard-status" class="leaderboard-status" aria-live="polite"></p>
+      <div class="cta-row">
+        <button type="button" id="btn-start" class="btn btn-primary">Start</button>
+        <button type="button" id="btn-top10" class="btn btn-ghost">Top 10</button>
+        <button type="button" id="btn-settings" class="btn btn-ghost">Instellingen</button>
+        <button type="button" id="btn-other-games" class="btn btn-ghost">Andere spellen</button>
+        <button type="button" id="btn-stop-start" class="btn btn-ghost">Stoppen</button>
+      </div>
+      <div class="start-footer">
+        <button type="button" id="btn-switch-player" class="btn btn-ghost btn-compact">
+          Andere speler
+        </button>
+      </div>
+    </div>
+  </section>
+
+  <!-- OTHER GAMES -->
+  <div id="other-games-overlay" class="auth-overlay" hidden>
+    <div class="auth-panel">
+      <h2>Andere spellen</h2>
+      <p class="panel-text">Meer van DRE@M Solutions op dezelfde site.</p>
+      <div class="cta-row other-games-links">
+        <a class="btn btn-primary" href="../">Memory</a>
+        <a class="btn btn-ghost" href="../woordpuzzels/">Woordpuzzels</a>
+      </div>
+      <div class="cta-row" style="margin-top:1rem">
+        <button type="button" id="btn-other-games-close" class="btn btn-ghost">Terug</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- TOP 10 -->
+  <div id="top10-overlay" class="auth-overlay" hidden>
+    <div class="auth-panel top10-panel">
+      <h2>Top 10</h2>
+      <p id="top10-lead" class="panel-text">Minder schuifbeurten is beter. Gedeeld voor alle spelers.</p>
+      <div id="top10-size-chips" class="size-chips" role="group" aria-label="Bordgrootte top 10"></div>
+      <p id="top10-sync" class="field-note" aria-live="polite"></p>
+      <ol id="top10-list" class="top10-list" aria-label="Top 10"></ol>
+      <p id="top10-empty" class="panel-text" hidden>Nog geen scores voor dit bord.</p>
+      <div class="cta-row">
+        <button type="button" id="btn-top10-refresh" class="btn btn-ghost btn-compact">Vernieuwen</button>
+        <button type="button" id="btn-top10-close" class="btn btn-primary">Terug</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- SETTINGS -->
+  <section id="screen-settings" class="screen" aria-label="Instellingen" hidden>
+    <div class="panel">
+      <h2>Instellingen</h2>
+      <div class="field">
+        <span>Tijd tonen</span>
+        <button type="button" id="btn-show-timer-toggle" class="btn btn-toggle" aria-pressed="true">
+          Aan
+        </button>
+        <p class="field-note">Optionele speeltijd naast het aantal zetten.</p>
+      </div>
+      <div class="field">
+        <span>App-versie</span>
+        <p id="app-version-label" class="version-label">Versie 2026.0001</p>
+        <button type="button" id="btn-check-update" class="btn btn-ghost btn-compact">
+          Controleren op update
+        </button>
+        <p id="update-status" class="field-note" aria-live="polite"></p>
+      </div>
+      <div class="cta-row">
+        <button type="button" id="btn-settings-save" class="btn btn-primary">Opslaan</button>
+        <button type="button" id="btn-settings-back" class="btn btn-ghost">Terug</button>
+        <button type="button" id="btn-stop-settings" class="btn btn-ghost">Stoppen</button>
+      </div>
+    </div>
+  </section>
+
+  <div id="stop-overlay" class="stop-overlay" hidden>
+    <div class="stop-panel">
+      <h2>Spel stoppen</h2>
+      <p id="stop-message" class="panel-text">
+        Sluit dit venster of deze tab om Schuifspel volledig te verlaten.
+      </p>
+      <div class="cta-row">
+        <button type="button" id="btn-stop-close" class="btn btn-primary">Venster sluiten</button>
+        <button type="button" id="btn-stop-dismiss" class="btn btn-ghost">Terug</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- PLAY -->
+  <section id="screen-play" class="screen screen-play" aria-label="Speelscherm" hidden>
+    <header class="hud">
+      <div class="hud-brand">
+        <img src="assets/dream-solutions-logo.png" alt="" width="36" height="37" />
+        <span>DRE@M</span>
+        <span id="player-badge-play" class="player-badge-inline" hidden></span>
+      </div>
+      <div class="hud-stats">
+        <div class="stat" title="Bord">
+          <span class="stat-label">Bord</span>
+          <span id="hud-size" class="stat-value">4×4</span>
+        </div>
+        <div class="stat" id="hud-time-stat" title="Tijd">
+          <span class="stat-label">Tijd</span>
+          <span id="hud-time" class="stat-value">0:00</span>
+        </div>
+        <div class="stat" title="Schuifbeurten">
+          <span class="stat-label">Zetten</span>
+          <span id="hud-moves" class="stat-value">0</span>
+        </div>
+      </div>
+    </header>
+    <div id="board" class="slide-board" role="grid" aria-label="Schuifbord"></div>
+    <p id="play-hint" class="play-hint" aria-live="polite">Tik een tegel naast het lege vakje.</p>
+    <div class="play-actions">
+      <button type="button" id="btn-play-restart" class="btn btn-ghost btn-compact">Opnieuw</button>
+      <button type="button" id="btn-play-home" class="btn btn-ghost btn-compact">Menu</button>
+    </div>
+  </section>
+
+  <!-- WIN -->
+  <section id="screen-win" class="screen overlay-screen" aria-label="Gewonnen" hidden>
+    <div class="panel panel-celebrate">
+      <p class="eyebrow">Opgelost</p>
+      <h2>Goed gedaan!</h2>
+      <p id="win-detail" class="panel-text"></p>
+      <p id="win-rank" class="panel-text" hidden></p>
+      <div class="cta-row">
+        <button type="button" id="btn-win-again" class="btn btn-primary">Opnieuw</button>
+        <button type="button" id="btn-win-top10" class="btn btn-ghost">Top 10</button>
+        <button type="button" id="btn-win-home" class="btn btn-ghost">Menu</button>
+      </div>
+    </div>
+  </section>
+
+  <script src="game.js"></script>
+  <script src="pwa.js"></script>
+</body>
+</html>
