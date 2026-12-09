@@ -1,5 +1,5 @@
 /* DRE@M Woordpuzzels service worker — app shell + assets offline */
-const CACHE_VERSION = "woordpuzzels-v1-2026035";
+const CACHE_VERSION = "woordpuzzels-v1-2026036";
 const SHELL = [
   "./",
   "./index.html",
@@ -7,6 +7,7 @@ const SHELL = [
   "./game.js",
   "./multiplayer.js",
   "./pwa.js",
+  "./player-auth.js",
   "./manifest.webmanifest",
   "./version.json",
   "./words/nl-words.js",

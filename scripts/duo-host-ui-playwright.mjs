@@ -57,8 +57,8 @@ async function seedAccounts(context) {
         JSON.stringify({
           lastPlayer: "HostUI",
           accounts: {
-            HostUI: { passHash: hostHash, createdAt: Date.now() },
-            GastUI: { passHash: guestHash, createdAt: Date.now() },
+            HostUI: { passHash: hostHash, createdAt: Date.now(), email: "hostui@example.com" },
+            GastUI: { passHash: guestHash, createdAt: Date.now(), email: "gastui@example.com" },
           },
         })
       );

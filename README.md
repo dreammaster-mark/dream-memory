@@ -4,7 +4,7 @@ Ook beschikbaar: **[Woordpuzzels](https://dreammaster-mark.github.io/dream-memor
 
 PWA memory-webapp (HTML/CSS/JS). Live: https://dreammaster-mark.github.io/dream-memory/
 
-Versie **2026.0018** — Duo via WebRTC (PeerJS); gedeelde top 10 per rooster (solo).
+Versie **2026.0019** — Duo via WebRTC (PeerJS); gedeelde top 10 per rooster (solo); aanmelden met e-mail.
 
 ```bash
 python3 -m http.server 8765 --bind 127.0.0.1

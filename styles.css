@@ -478,6 +478,15 @@ body {
   font-size: 0.9rem;
 }
 
+.auth-honey {
+  position: absolute;
+  left: -10000px;
+  top: auto;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
+
 .stop-overlay {
   position: fixed;
   inset: 0;
@@ -534,6 +543,10 @@ body {
 .field {
   display: block;
   margin-bottom: 1.15rem;
+}
+
+.field[hidden] {
+  display: none !important;
 }
 
 .field > span {

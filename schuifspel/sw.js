@@ -1,11 +1,12 @@
 /* DRE@M Schuifspel service worker — app shell + assets offline */
-const CACHE_VERSION = "schuifspel-v1-2026.0001";
+const CACHE_VERSION = "schuifspel-v1-2026.0002";
 const SHELL = [
   "./",
   "./index.html",
   "./styles.css",
   "./game.js",
   "./pwa.js",
+  "./player-auth.js",
   "./manifest.webmanifest",
   "./dream-solutions-logo.png",
   "./assets/dream-solutions-logo.png",
