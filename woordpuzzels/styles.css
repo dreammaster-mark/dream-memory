@@ -659,6 +659,22 @@ body {
   color: #fff;
 }
 
+.word-chip.is-selected {
+  background: rgba(126, 196, 239, 0.45);
+  border-color: rgba(126, 196, 239, 0.95);
+  box-shadow: 0 0 0 2px rgba(126, 196, 239, 0.35);
+}
+
+.remove-word-panel {
+  width: min(100%, 520px);
+}
+
+.remove-word-list {
+  max-height: 36vh;
+  min-height: 4.5rem;
+  margin: 0.25rem 0;
+}
+
 .wordlist-status {
   min-height: 1.2em;
 }
@@ -711,6 +727,11 @@ body {
   padding: 1.25rem;
   background: rgba(4, 17, 31, 0.82);
   backdrop-filter: blur(6px);
+}
+
+/* Boven het winscherm (result-overlay deelt auth-overlay z-index 55). */
+#top10-overlay {
+  z-index: 62;
 }
 
 .auth-overlay[hidden] {

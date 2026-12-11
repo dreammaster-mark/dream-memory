@@ -130,6 +130,7 @@
         <button type="button" id="btn-top10" class="btn btn-ghost">Top 10</button>
         <button type="button" id="btn-wordlist" class="btn btn-ghost btn-wordlist">Woordenlijst</button>
         <button type="button" id="btn-add-word" class="btn btn-ghost">Woord toevoegen</button>
+        <button type="button" id="btn-remove-word" class="btn btn-ghost">Woord wissen</button>
         <button type="button" id="btn-settings" class="btn btn-ghost">Instellingen</button>
         <button type="button" id="btn-stop-start" class="btn btn-ghost">Stoppen</button>
       </div>
@@ -153,7 +154,7 @@
       <h2>Met twee</h2>
       <p class="panel-text">Werkt op wifi én mobiel data. Maak een kamer, deel de 6-lettercode en laat het host-scherm open. Joinen: voer de code exact in. Jullie raden om de beurt op één gedeeld bord; per beurt geldt een denktijd (standaard 30s, instelbaar). Wie raadt wint en begint de volgende ronde. Startlengte: 2 letters — na 2 wins op dezelfde lengte +1 letter (max 8).</p>
       <div class="cta-row">
-        <p class="field-note">Beide toestellen: <strong>Nu updaten</strong> tot <strong id="duo-version-hint">2026040</strong>. PC-tabs werken lokaal; gsm/S12 via internet — scherm van de host open laten.</p>
+        <p class="field-note">Beide toestellen: <strong>Nu updaten</strong> tot <strong id="duo-version-hint">2026041</strong>. PC-tabs werken lokaal; gsm/S12 via internet — scherm van de host open laten.</p>
         <button type="button" id="btn-host" class="btn btn-primary">Kamer maken</button>
         <button type="button" id="btn-join-show" class="btn btn-ghost">Joinen</button>
       </div>
@@ -198,6 +199,7 @@
       <p class="wordlist-hint">
         Nieuw woord voor alle spelers (2–8 letters). Alleen letters; accenten worden genormaliseerd.
         Opslaan vraagt een wachtwoord (client-side controle, geen echte beveiliging).
+        Een eerder gewist woord zet je zo ook weer terug.
       </p>
       <label class="field">
         <span>Nieuw woord</span>
@@ -211,6 +213,33 @@
       <div class="cta-row">
         <button type="button" id="btn-add-word-save" class="btn btn-primary">Opslaan</button>
         <button type="button" id="btn-add-word-back" class="btn btn-ghost">Terug</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- REMOVE SHARED WORD -->
+  <div id="screen-remove-word" class="wordlist-overlay" hidden>
+    <div class="wordlist-panel add-word-panel remove-word-panel">
+      <h2>Woord wissen</h2>
+      <p class="wordlist-hint">
+        Kies een woordlengte, zoek/selecteer een woord en verwijder het voor alle spelers
+        (ingebouwd of toegevoegd). Zelfde wachtwoord als bij toevoegen (client-side check).
+      </p>
+      <p class="length-chooser-label">Aantal letters</p>
+      <div id="remove-word-len-chips" class="length-chips" role="group" aria-label="Woordlengte wissen"></div>
+      <label class="field">
+        <span>Zoeken</span>
+        <input id="remove-word-search" class="text-input auth-text" type="text" maxlength="8" autocomplete="off" spellcheck="false" placeholder="filter…" />
+      </label>
+      <div id="remove-word-list" class="wordlist-grid remove-word-list" role="list" aria-label="Kies een woord"></div>
+      <label class="field">
+        <span>Wachtwoord om te verwijderen</span>
+        <input id="remove-word-pass" class="text-input auth-text" type="password" maxlength="64" autocomplete="off" />
+      </label>
+      <p id="remove-word-status" class="field-note wordlist-status" aria-live="polite"></p>
+      <div class="cta-row">
+        <button type="button" id="btn-remove-word-save" class="btn btn-primary">Verwijderen</button>
+        <button type="button" id="btn-remove-word-back" class="btn btn-ghost">Terug</button>
       </div>
     </div>
   </div>
@@ -235,7 +264,7 @@
       </label>
       <div class="field">
         <span>App-versie</span>
-        <p id="app-version-label" class="version-label">Versie 2026040</p>
+        <p id="app-version-label" class="version-label">Versie 2026041</p>
         <button type="button" id="btn-check-update" class="btn btn-ghost btn-compact">
           Controleren op update
         </button>
