@@ -1,8 +1,11 @@
 /**
- * Playwright: Woordpuzzels 2026037
+ * Playwright: Woordpuzzels 2026040
  * - Auto-check zodra alle letters vol zijn (geen dubbele Enter)
  * - Woord toevoegen: fout/goed wachtwoord
  * - Samenvoegen gedeelde woorden met ingebouwde lijst
+ * - Lijstwoorden (o.a. EL) altijd goedgekeurd ondanks NL_BANNED
+ * - Ongeldig/banned woord: melding + rij wist na 5 s
+ * - Alle 2- en 3-letterlijstwoorden passeren guessIsBanned
  */
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
@@ -12,7 +15,7 @@ import { chromium } from "playwright";
 import assert from "node:assert/strict";
 
 const ROOT = new URL("..", import.meta.url).pathname;
-const EXPECTED_VERSION = "2026037";
+const EXPECTED_VERSION = "2026040";
 const WORDS_REMOTE = "https://jsonstorage.com/LbXnMXdebaUg7v";
 const ADD_PASS = "qwerty12";
 const ADD_PASS_HASH =
@@ -118,9 +121,136 @@ async function main() {
   });
   assert.equal(ver, EXPECTED_VERSION);
   const label = await page.locator("#app-version-label").innerText();
-  assert.match(label, /2026037/);
+  assert.match(label, /2026040/);
   const duoHint = await page.locator("#duo-version-hint").innerText();
-  assert.equal(duoHint, "2026037");
+  assert.equal(duoHint, "2026040");
+
+  // ——— Lijst-first: EL + alle 2/3-letter woorden ———
+  console.log("  lijstwoorden vs ban-heuristiek…");
+  const listCheck = await page.evaluate(() => {
+    const t = window.__woordTest;
+    const elInList = t.allKnownWordsForLen(2).has("EL");
+    const elBannedHeuristic =
+      typeof window.isBannedGuess === "function" && window.isBannedGuess("EL");
+    const elGameBanned = t.guessIsBanned("EL");
+    const failed = [];
+    for (const len of [2, 3]) {
+      for (const w of t.wordList(len)) {
+        if (t.guessIsBanned(w)) failed.push(w);
+      }
+    }
+    return {
+      elInList,
+      elBannedHeuristic,
+      elGameBanned,
+      failed,
+      list2: t.wordList(2).length,
+      list3: t.wordList(3).length,
+    };
+  });
+  assert.equal(listCheck.elInList, true, "EL moet in 2-letterlijst staan");
+  assert.equal(
+    listCheck.elBannedHeuristic,
+    true,
+    "EL blijft in NL_BANNED (heuristiek) — whitelist moet redden"
+  );
+  assert.equal(listCheck.elGameBanned, false, "EL mag niet geweigerd worden door het spel");
+  assert.deepEqual(
+    listCheck.failed,
+    [],
+    `lijstwoorden onterecht geweigerd: ${listCheck.failed.join(",")}`
+  );
+  assert.ok(listCheck.list2 >= 80, "2-letterlijst verwacht");
+  assert.ok(listCheck.list3 >= 30, "3-letterlijst verwacht");
+
+  // Speel EL: geen ban-melding, wel score/rij-vooruit
+  await page.evaluate(() => {
+    window.__woordTest.startRoundWithSecret("IK");
+  });
+  await page.waitForSelector("#screen-play.active, #screen-play:not([hidden])");
+  for (const ch of "EL") {
+    await page.evaluate((letter) => window.__woordTest.handleKey(letter), ch);
+  }
+  await page.waitForFunction(() => window.__woordTest.getBoardState().row === 1, null, {
+    timeout: 3000,
+  });
+  const afterEl = await page.evaluate(() => window.__woordTest.getBoardState());
+  assert.equal(afterEl.row, 1, "EL moet als geldige gok tellen");
+  assert.equal(afterEl.finished, false);
+  assert.ok(
+    !/namen|afkortingen|romeinse/i.test(afterEl.playStatus || ""),
+    "geen ban-melding voor EL"
+  );
+
+  // ——— Ongeldig (banned, niet in lijst): melding + auto-wis 5s ———
+  console.log("  banned woord auto-wis…");
+  await page.evaluate(() => {
+    window.__woordTest.startRoundWithSecret("IK");
+  });
+  // "XL" is Romeins/banned en niet in de 2-letter woordenlijst
+  const xlMeta = await page.evaluate(() => {
+    const t = window.__woordTest;
+    return {
+      inList: t.allKnownWordsForLen(2).has("XL"),
+      banned: t.guessIsBanned("XL"),
+      clearMs: t.BANNED_CLEAR_MS,
+    };
+  });
+  assert.equal(xlMeta.inList, false, "XL mag niet in de lijst");
+  assert.equal(xlMeta.banned, true, "XL moet geweigerd worden");
+  assert.equal(xlMeta.clearMs, 5000);
+
+  for (const ch of "XL") {
+    await page.evaluate((letter) => window.__woordTest.handleKey(letter), ch);
+  }
+  await page.waitForFunction(
+    () => {
+      const s = window.__woordTest.getBoardState();
+      return /namen|afkortingen|romeinse/i.test(s.playStatus || "");
+    },
+    null,
+    { timeout: 3000 }
+  );
+  const bannedState = await page.evaluate(() => window.__woordTest.getBoardState());
+  assert.equal(bannedState.row, 0, "banned gok verbruikt geen poging");
+  assert.equal(bannedState.bannedClearTimerActive, true);
+  assert.match(
+    bannedState.playStatus,
+    /Namen, afkortingen en Romeinse cijfers zijn niet toegestaan/i
+  );
+  // Letters nog zichtbaar tot de timer
+  assert.match(bannedState.currentGuess.replace(/ /g, ""), /XL/);
+
+  await page.waitForFunction(
+    () => {
+      const s = window.__woordTest.getBoardState();
+      return (
+        !s.bannedClearTimerActive &&
+        s.currentGuess.replace(/ /g, "") === "" &&
+        (s.playStatus || "") === ""
+      );
+    },
+    null,
+    { timeout: 7000 }
+  );
+  const cleared = await page.evaluate(() => window.__woordTest.getBoardState());
+  assert.equal(cleared.row, 0);
+  assert.equal(cleared.currentGuess.replace(/ /g, ""), "");
+  assert.equal(cleared.playStatus, "");
+
+  // Timer opruimen bij typen vóór 5s
+  console.log("  timer cancel bij typen…");
+  for (const ch of "XL") {
+    await page.evaluate((letter) => window.__woordTest.handleKey(letter), ch);
+  }
+  await page.waitForFunction(
+    () => window.__woordTest.getBoardState().bannedClearTimerActive === true,
+    null,
+    { timeout: 3000 }
+  );
+  await page.evaluate(() => window.__woordTest.handleKey("BACKSPACE"));
+  const afterType = await page.evaluate(() => window.__woordTest.getBoardState());
+  assert.equal(afterType.bannedClearTimerActive, false, "typen/wissen annuleert auto-wis");
 
   // ——— Auto-check ———
   console.log("  auto-check…");
@@ -263,7 +393,7 @@ async function main() {
   assert.equal(missEnter.row, 1, "Enter na auto-check mag geen tweede poging kosten");
   assert.equal(missEnter.finished, false);
 
-  console.log("OK woordpuzzels auto-check + woorden 2026037");
+  console.log("OK woordpuzzels auto-check + validatie 2026040");
   await browser.close();
   server.close();
 }
