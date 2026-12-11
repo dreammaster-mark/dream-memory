@@ -6,7 +6,7 @@
   const PLAYERS_KEY = "dream-memory-players-v1";
   const CUSTOM_WORDS_KEY = "woordpuzzels-custom-words-v1";
   const LOCAL_TOP_KEY = "woordpuzzels-top10-local-v1";
-  /** Gedeelde toegevoegde woorden (alle spelers); wachtwoord hoort hier niet in. */
+  /** Gedeelde toegevoegde + verwijderde woorden (alle spelers); wachtwoord hoort hier niet in. */
   const LOCAL_SHARED_WORDS_KEY = "woordpuzzels-shared-words-v1";
   const NAME_MAX = 10;
   const GAME_ID = "woordpuzzels";
@@ -28,7 +28,8 @@
   const REMOTE_BIN_URL = "https://jsonstorage.com/Euuy41uqX9X71J";
   const REMOTE_BIN_KEY = "ECWuEQwNYzHwN4tXFTGsJURGFZw4Ffhd";
   /**
-   * Gedeelde toegevoegde woorden (aparte bin; geen wachtwoord in de payload).
+   * Gedeelde toegevoegde/verwijderde woorden (aparte bin; geen wachtwoord in de payload).
+   * Payload: { words, removed } — removed wordt bij laden van de effectieve lijst afgetrokken.
    */
   const WORDS_BIN_URL = "https://jsonstorage.com/LbXnMXdebaUg7v";
   const WORDS_BIN_KEY = "_IbpRwylcUc4atDngrvf2AmKV4jkerYp";
@@ -89,6 +90,15 @@
     addWordStatus: document.getElementById("add-word-status"),
     btnAddWordSave: document.getElementById("btn-add-word-save"),
     btnAddWordBack: document.getElementById("btn-add-word-back"),
+    btnRemoveWord: document.getElementById("btn-remove-word"),
+    screenRemoveWord: document.getElementById("screen-remove-word"),
+    removeWordLenChips: document.getElementById("remove-word-len-chips"),
+    removeWordSearch: document.getElementById("remove-word-search"),
+    removeWordList: document.getElementById("remove-word-list"),
+    removeWordPass: document.getElementById("remove-word-pass"),
+    removeWordStatus: document.getElementById("remove-word-status"),
+    btnRemoveWordSave: document.getElementById("btn-remove-word-save"),
+    btnRemoveWordBack: document.getElementById("btn-remove-word-back"),
   };
 
   /** @type {{ maxTries: number, duoTurnSec: number }} */
@@ -138,8 +148,14 @@
   let localResetEpoch = 0;
   /** @type {Record<string, string[]>} */
   let sharedWordsByLen = emptySharedWords();
+  /** @type {Record<string, string[]>} woorden die uit de effectieve lijst blijven (gedeeld). */
+  let removedWordsByLen = emptySharedWords();
   let sharedWordsUpdatedAt = "";
   let sharedWordsRemoteOk = false;
+  /** UI: lengte + geselecteerd woord in "Woord wissen". */
+  let removeWordLen = 5;
+  /** @type {string | null} */
+  let removeWordSelected = null;
   /** Voorkomt dubbele submitGuess (auto-check + Enter / mobiel toetsenbord). */
   let submitInFlight = false;
   /** Na auto-check één Enter negeren (mobiel stuurt vaak Enter na de laatste letter). */
@@ -1738,14 +1754,9 @@
     return out;
   }
 
-  function sanitizeSharedWords(raw) {
+  function sanitizeLenWordMap(raw) {
     const out = emptySharedWords();
-    const src =
-      raw && typeof raw === "object"
-        ? raw.words && typeof raw.words === "object"
-          ? raw.words
-          : raw
-        : {};
+    const src = raw && typeof raw === "object" ? raw : {};
     for (const n of WORD_LENS) {
       const key = String(n);
       out[key] = normalizeWordList(src[key], n);
@@ -1753,21 +1764,53 @@
     return out;
   }
 
-  function loadLocalSharedWords() {
+  function sanitizeSharedWords(raw) {
+    const src =
+      raw && typeof raw === "object"
+        ? raw.words && typeof raw.words === "object"
+          ? raw.words
+          : raw
+        : {};
+    return sanitizeLenWordMap(src);
+  }
+
+  function sanitizeRemovedWords(raw) {
+    if (raw && typeof raw === "object" && raw.removed && typeof raw.removed === "object") {
+      return sanitizeLenWordMap(raw.removed);
+    }
+    return sanitizeLenWordMap(raw);
+  }
+
+  function loadLocalSharedBundle() {
     try {
       const raw = localStorage.getItem(LOCAL_SHARED_WORDS_KEY);
-      if (!raw) return emptySharedWords();
-      return sanitizeSharedWords(JSON.parse(raw));
+      if (!raw) {
+        return { words: emptySharedWords(), removed: emptySharedWords() };
+      }
+      const json = JSON.parse(raw);
+      return {
+        words: sanitizeSharedWords(json),
+        removed: sanitizeRemovedWords(json),
+      };
     } catch {
-      return emptySharedWords();
+      return { words: emptySharedWords(), removed: emptySharedWords() };
     }
   }
 
-  function saveLocalSharedWords(words) {
+  function loadLocalSharedWords() {
+    return loadLocalSharedBundle().words;
+  }
+
+  function saveLocalSharedWords(words, removed) {
     try {
       localStorage.setItem(
         LOCAL_SHARED_WORDS_KEY,
-        JSON.stringify({ v: 1, words, updatedAt: sharedWordsUpdatedAt || null })
+        JSON.stringify({
+          v: 1,
+          words,
+          removed: removed || removedWordsByLen,
+          updatedAt: sharedWordsUpdatedAt || null,
+        })
       );
     } catch {
       /* ignore */
@@ -1783,6 +1826,19 @@
     return out;
   }
 
+  function dropWordFromLenMap(map, word, len) {
+    const out = emptySharedWords();
+    const n = clampLen(len);
+    for (const L of WORD_LENS) {
+      const key = String(L);
+      out[key] =
+        L === n
+          ? (map[key] || []).filter((w) => w !== word)
+          : normalizeWordList(map[key] || [], L);
+    }
+    return out;
+  }
+
   async function fetchRemoteSharedWords() {
     const bust = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const res = await fetch(`${WORDS_BIN_URL}?_=${bust}`, {
@@ -1794,14 +1850,19 @@
     if (json && typeof json.updatedAt === "string") {
       sharedWordsUpdatedAt = json.updatedAt;
     }
-    return { words: sanitizeSharedWords(json), updatedAt: sharedWordsUpdatedAt };
+    return {
+      words: sanitizeSharedWords(json),
+      removed: sanitizeRemovedWords(json),
+      updatedAt: sharedWordsUpdatedAt,
+    };
   }
 
-  async function putRemoteSharedWords(words) {
+  async function putRemoteSharedWords(words, removed) {
     const body = JSON.stringify({
       v: 1,
       game: "woordpuzzels-words",
       words,
+      removed: removed || removedWordsByLen,
       updatedAt: new Date().toISOString(),
     });
     const res = await fetch(WORDS_BIN_URL, {
@@ -1818,18 +1879,20 @@
   }
 
   async function refreshSharedWords({ silent } = { silent: false }) {
-    const local = loadLocalSharedWords();
-    sharedWordsByLen = local;
+    const local = loadLocalSharedBundle();
+    sharedWordsByLen = local.words;
+    removedWordsByLen = local.removed;
     try {
       const remote = await fetchRemoteSharedWords();
-      sharedWordsByLen = mergeSharedWordMaps(remote.words, local);
-      saveLocalSharedWords(sharedWordsByLen);
+      sharedWordsByLen = mergeSharedWordMaps(remote.words, local.words);
+      removedWordsByLen = mergeSharedWordMaps(remote.removed, local.removed);
+      saveLocalSharedWords(sharedWordsByLen, removedWordsByLen);
       const age = remote.updatedAt
         ? Date.now() - Date.parse(remote.updatedAt)
         : Number.POSITIVE_INFINITY;
       if (!Number.isFinite(age) || age >= KEEP_ALIVE_MS) {
         try {
-          await putRemoteSharedWords(sharedWordsByLen);
+          await putRemoteSharedWords(sharedWordsByLen, removedWordsByLen);
         } catch {
           /* keepalive mag falen */
         }
@@ -1837,7 +1900,8 @@
       sharedWordsRemoteOk = true;
     } catch (err) {
       sharedWordsRemoteOk = false;
-      sharedWordsByLen = local;
+      sharedWordsByLen = local.words;
+      removedWordsByLen = local.removed;
       if (!silent) console.warn("shared words remote", err);
     }
     return sharedWordsByLen;
@@ -1870,16 +1934,43 @@
     return normalizeWordList(sharedWordsByLen[String(n)] || [], n);
   }
 
+  function removedWordList(len) {
+    const n = clampLen(len || activeWordLen());
+    return normalizeWordList(removedWordsByLen[String(n)] || [], n);
+  }
+
+  function withoutRemovedWords(list, len) {
+    const rem = removedWordList(len);
+    if (!rem.length) return list;
+    const ban = new Set(rem);
+    return list.filter((w) => !ban.has(w));
+  }
+
   function wordList(len) {
     const n = len || activeWordLen();
     const custom = loadCustomWords(n);
     const base = custom && custom.length ? custom : defaultWordList(n);
-    return mergeWordLists(base, sharedWordList(n));
+    return withoutRemovedWords(mergeWordLists(base, sharedWordList(n)), n);
   }
 
   function allKnownWordsForLen(len) {
     const n = clampLen(len);
-    return new Set(mergeWordLists(defaultWordList(n), sharedWordList(n), loadCustomWords(n) || []));
+    return new Set(
+      withoutRemovedWords(
+        mergeWordLists(defaultWordList(n), sharedWordList(n), loadCustomWords(n) || []),
+        n
+      )
+    );
+  }
+
+  /**
+   * Verwijderd uit de gedeelde lijst — uitzondering: lopend doelwoord blijft speelbaar.
+   */
+  function isRemovedWord(word) {
+    const w = normalizeWord(word, String(word || "").length);
+    if (!w) return false;
+    if (secret && w === secret) return false;
+    return removedWordList(w.length).includes(w);
   }
 
   function editorSourceWords(len) {
@@ -1924,6 +2015,7 @@
 
   /**
    * Valideert en voegt een gedeeld woord toe (wachtwoord via SHA-256, geen plaintext in opslag).
+   * Stond het woord op de verwijderd-lijst, dan maakt toevoegen dat ongedaan.
    * @param {string} rawWord
    * @param {string} password
    */
@@ -1939,6 +2031,7 @@
       };
     }
     const n = normalized.length;
+    const wasRemoved = removedWordList(n).includes(normalized);
     if (allKnownWordsForLen(n).has(normalized)) {
       return { ok: false, error: "Dit woord staat al in de lijst." };
     }
@@ -1951,24 +2044,125 @@
       };
     }
 
-    const local = loadLocalSharedWords();
-    const nextLocal = mergeSharedWordMaps(local, {
-      ...emptySharedWords(),
-      [String(n)]: [normalized],
-    });
-    sharedWordsByLen = nextLocal;
-    saveLocalSharedWords(sharedWordsByLen);
+    const localBundle = loadLocalSharedBundle();
+    const inBuiltin =
+      defaultWordList(n).includes(normalized) ||
+      (loadCustomWords(n) || []).includes(normalized);
+    const needSharedAdd = !inBuiltin;
+
+    let nextLocalWords = localBundle.words;
+    if (needSharedAdd) {
+      nextLocalWords = mergeSharedWordMaps(localBundle.words, {
+        ...emptySharedWords(),
+        [String(n)]: [normalized],
+      });
+    }
+    const nextLocalRemoved = dropWordFromLenMap(
+      localBundle.removed,
+      normalized,
+      n
+    );
+    sharedWordsByLen = nextLocalWords;
+    removedWordsByLen = nextLocalRemoved;
+    saveLocalSharedWords(sharedWordsByLen, removedWordsByLen);
 
     try {
       for (let attempt = 0; attempt < 3; attempt++) {
         const remote = await fetchRemoteSharedWords();
-        const next = mergeSharedWordMaps(remote.words, {
+        let nextWords = remote.words;
+        if (needSharedAdd) {
+          nextWords = mergeSharedWordMaps(remote.words, {
+            ...emptySharedWords(),
+            [String(n)]: [normalized],
+          });
+        }
+        const nextRemoved = dropWordFromLenMap(remote.removed, normalized, n);
+        await putRemoteSharedWords(nextWords, nextRemoved);
+        sharedWordsByLen = mergeSharedWordMaps(nextWords, nextLocalWords);
+        removedWordsByLen = mergeSharedWordMaps(nextRemoved, nextLocalRemoved);
+        // Zeker wissen lokaal ook na merge (remote kon het woord nog hebben)
+        removedWordsByLen = dropWordFromLenMap(removedWordsByLen, normalized, n);
+        saveLocalSharedWords(sharedWordsByLen, removedWordsByLen);
+        sharedWordsRemoteOk = true;
+        break;
+      }
+    } catch {
+      sharedWordsRemoteOk = false;
+      return {
+        ok: true,
+        word: normalized,
+        remote: false,
+        restored: wasRemoved,
+        message: wasRemoved
+          ? "Verwijdering lokaal ongedaan gemaakt — online opslag niet bereikbaar."
+          : "Woord lokaal bewaard — online opslag niet bereikbaar; later synct het mee.",
+      };
+    }
+    return {
+      ok: true,
+      word: normalized,
+      remote: true,
+      restored: wasRemoved,
+      message: wasRemoved
+        ? `Teruggezet: ${normalized} (${n} letters) — weer beschikbaar voor alle spelers.`
+        : `Toegevoegd: ${normalized} (${n} letters) — beschikbaar voor alle spelers.`,
+    };
+  }
+
+  /**
+   * Verwijdert een woord uit de effectieve lijst (wachtwoord via SHA-256).
+   * Ingebouwde woorden via gedeelde removed-lijst; toegevoegde ook uit words.
+   * @param {string} rawWord
+   * @param {string} password
+   */
+  async function removeSharedWord(rawWord, password) {
+    const normalized = normalizeWord(rawWord, MAX_LEN);
+    if (!normalized || !/^[A-Z]+$/.test(normalized)) {
+      return { ok: false, error: "Alleen letters zijn toegestaan." };
+    }
+    if (normalized.length < MIN_LEN || normalized.length > MAX_LEN) {
+      return {
+        ok: false,
+        error: `Woordlengte moet tussen ${MIN_LEN} en ${MAX_LEN} letters liggen.`,
+      };
+    }
+    const n = normalized.length;
+    if (!allKnownWordsForLen(n).has(normalized)) {
+      return { ok: false, error: "Dit woord staat niet in de lijst." };
+    }
+    const hash = await sha256Hex(password);
+    if (hash !== ADD_WORD_PASS_HASH) {
+      return {
+        ok: false,
+        error:
+          "Verkeerd wachtwoord. Niets verwijderd. (Client-side check — geen echte beveiliging.)",
+      };
+    }
+
+    const localBundle = loadLocalSharedBundle();
+    const nextLocalWords = dropWordFromLenMap(localBundle.words, normalized, n);
+    const nextLocalRemoved = mergeSharedWordMaps(localBundle.removed, {
+      ...emptySharedWords(),
+      [String(n)]: [normalized],
+    });
+    sharedWordsByLen = nextLocalWords;
+    removedWordsByLen = nextLocalRemoved;
+    saveLocalSharedWords(sharedWordsByLen, removedWordsByLen);
+
+    try {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const remote = await fetchRemoteSharedWords();
+        const nextWords = dropWordFromLenMap(remote.words, normalized, n);
+        const nextRemoved = mergeSharedWordMaps(remote.removed, {
           ...emptySharedWords(),
           [String(n)]: [normalized],
         });
-        await putRemoteSharedWords(next);
-        sharedWordsByLen = mergeSharedWordMaps(next, nextLocal);
-        saveLocalSharedWords(sharedWordsByLen);
+        await putRemoteSharedWords(nextWords, nextRemoved);
+        sharedWordsByLen = mergeSharedWordMaps(nextWords, nextLocalWords);
+        // Na merge opnieuw droppen zodat remote-copy het woord niet terugbrengt
+        sharedWordsByLen = dropWordFromLenMap(sharedWordsByLen, normalized, n);
+        removedWordsByLen = mergeSharedWordMaps(nextRemoved, nextLocalRemoved);
+        saveLocalSharedWords(sharedWordsByLen, removedWordsByLen);
         sharedWordsRemoteOk = true;
         break;
       }
@@ -1979,15 +2173,137 @@
         word: normalized,
         remote: false,
         message:
-          "Woord lokaal bewaard — online opslag niet bereikbaar; later synct het mee.",
+          "Woord lokaal verwijderd — online opslag niet bereikbaar; later synct het mee.",
       };
     }
     return {
       ok: true,
       word: normalized,
       remote: true,
-      message: `Toegevoegd: ${normalized} (${n} letters) — beschikbaar voor alle spelers.`,
+      message: `Verwijderd: ${normalized} (${n} letters) — geldt voor alle spelers.`,
     };
+  }
+
+  function setRemoveWordStatus(msg, isError) {
+    if (!els.removeWordStatus) return;
+    els.removeWordStatus.textContent = msg || "";
+    els.removeWordStatus.classList.toggle("is-error", !!isError);
+  }
+
+  function renderRemoveWordLenChips() {
+    const chips = els.removeWordLenChips;
+    if (!chips) return;
+    chips.innerHTML = "";
+    for (const n of WORD_LENS) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className =
+        "length-chip" + (n === removeWordLen ? " is-selected" : "");
+      btn.dataset.length = String(n);
+      btn.setAttribute("aria-pressed", n === removeWordLen ? "true" : "false");
+      btn.textContent = String(n);
+      btn.addEventListener("click", () => {
+        removeWordLen = n;
+        removeWordSelected = null;
+        renderRemoveWordLenChips();
+        renderRemoveWordChoices();
+        setRemoveWordStatus("");
+      });
+      chips.appendChild(btn);
+    }
+  }
+
+  function renderRemoveWordChoices() {
+    const list = els.removeWordList;
+    if (!list) return;
+    const q = String(els.removeWordSearch?.value || "")
+      .toUpperCase()
+      .replace(/[^A-Z]/g, "");
+    const words = wordList(removeWordLen)
+      .slice()
+      .sort((a, b) => a.localeCompare(b, "nl"))
+      .filter((w) => !q || w.includes(q));
+    list.innerHTML = "";
+    if (!words.length) {
+      const empty = document.createElement("p");
+      empty.className = "field-note";
+      empty.textContent = q
+        ? "Geen woorden matchen de zoekterm."
+        : "Geen woorden voor deze lengte.";
+      list.appendChild(empty);
+      return;
+    }
+    const frag = document.createDocumentFragment();
+    for (const w of words.slice(0, 200)) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className =
+        "word-chip" + (removeWordSelected === w ? " is-selected" : "");
+      btn.textContent = w;
+      btn.dataset.word = w;
+      btn.setAttribute("aria-pressed", removeWordSelected === w ? "true" : "false");
+      frag.appendChild(btn);
+    }
+    list.appendChild(frag);
+    if (words.length > 200) {
+      const more = document.createElement("p");
+      more.className = "field-note";
+      more.textContent = `Eerste 200 van ${words.length} — verfijn de zoekterm.`;
+      list.appendChild(more);
+    }
+  }
+
+  function openRemoveWordOverlay() {
+    if (!requirePlayer()) return;
+    removeWordLen = clampLen(playWordLen || 5);
+    removeWordSelected = null;
+    setRemoveWordStatus("");
+    if (els.removeWordSearch) els.removeWordSearch.value = "";
+    if (els.removeWordPass) els.removeWordPass.value = "";
+    renderRemoveWordLenChips();
+    renderRemoveWordChoices();
+    if (els.screenRemoveWord) {
+      els.screenRemoveWord.hidden = false;
+      els.screenRemoveWord.removeAttribute("hidden");
+    }
+    els.removeWordSearch?.focus();
+  }
+
+  function closeRemoveWordOverlay() {
+    if (!els.screenRemoveWord) return;
+    els.screenRemoveWord.hidden = true;
+    els.screenRemoveWord.setAttribute("hidden", "");
+    setRemoveWordStatus("");
+    if (els.removeWordPass) els.removeWordPass.value = "";
+    removeWordSelected = null;
+  }
+
+  async function saveRemoveWordFromUi() {
+    if (!removeWordSelected) {
+      setRemoveWordStatus("Kies eerst een woord uit de lijst.", true);
+      return { ok: false };
+    }
+    const pass = els.removeWordPass?.value || "";
+    if (
+      !window.confirm(
+        `Woord “${removeWordSelected}” verwijderen voor alle spelers?`
+      )
+    ) {
+      setRemoveWordStatus("Verwijderen geannuleerd.");
+      return { ok: false, cancelled: true };
+    }
+    setRemoveWordStatus("Bezig met verwijderen…");
+    const result = await removeSharedWord(removeWordSelected, pass);
+    if (!result.ok) {
+      setRemoveWordStatus(result.error || "Verwijderen mislukt.", true);
+      return result;
+    }
+    if (els.removeWordPass) els.removeWordPass.value = "";
+    removeWordSelected = null;
+    renderRemoveWordChoices();
+    setRemoveWordStatus(result.message || "Verwijderd.");
+    setWordlistBanner(result.message || `Verwijderd: ${result.word}`);
+    return result;
   }
 
   async function saveAddWordFromUi() {
@@ -2583,6 +2899,13 @@
         scheduleBannedRowClear();
         return;
       }
+      // Gedeeld verwijderde woorden tellen niet als geldige gok (doelwoord van
+      // een lopende ronde blijft speelbaar via isRemovedWord-uitzondering).
+      if (isRemovedWord(guess)) {
+        setStatus("Dit woord is verwijderd uit de lijst");
+        scheduleBannedRowClear();
+        return;
+      }
       clearBannedClearTimer();
 
       const states = scoreGuess(guess, secret);
@@ -2754,6 +3077,7 @@
   function goHome() {
     hideResult();
     closeAddWordOverlay();
+    closeRemoveWordOverlay();
     clearTurnSyncTimer();
     clearStartRequestTimer();
     clearRoundRequestTimer();
@@ -3378,6 +3702,44 @@
     }
   });
 
+  els.btnRemoveWord?.addEventListener("click", () => {
+    openRemoveWordOverlay();
+  });
+
+  els.btnRemoveWordSave?.addEventListener("click", () => {
+    saveRemoveWordFromUi().catch(() =>
+      setRemoveWordStatus("Verwijderen mislukt. Probeer opnieuw.", true)
+    );
+  });
+
+  els.btnRemoveWordBack?.addEventListener("click", () => {
+    closeRemoveWordOverlay();
+  });
+
+  els.removeWordPass?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      saveRemoveWordFromUi().catch(() =>
+        setRemoveWordStatus("Verwijderen mislukt. Probeer opnieuw.", true)
+      );
+    }
+  });
+
+  els.removeWordSearch?.addEventListener("input", () => {
+    renderRemoveWordChoices();
+  });
+
+  els.removeWordList?.addEventListener("click", (e) => {
+    const btn = e.target && e.target.closest ? e.target.closest(".word-chip") : null;
+    if (!btn || !els.removeWordList.contains(btn)) return;
+    const word = btn.dataset.word;
+    if (!word) return;
+    removeWordSelected = word;
+    renderRemoveWordChoices();
+    setRemoveWordStatus(`Geselecteerd: ${word}`);
+    els.removeWordPass?.focus();
+  });
+
   els.wordlistGrid?.addEventListener("click", (e) => {
     const t = e.target;
     if (!(t instanceof HTMLElement)) return;
@@ -3570,11 +3932,17 @@
     },
     refreshSharedWords,
     addSharedWord,
+    removeSharedWord,
     wordList,
     sharedWordList,
+    removedWordList,
+    isRemovedWord,
     allKnownWordsForLen,
     normalizeWord,
     guessIsBanned,
+    pickSecret,
+    openTop10,
+    closeTop10,
     clearBannedClearTimer,
     scheduleBannedRowClear,
     clearCurrentGuessDraft,
@@ -3596,7 +3964,6 @@
       bannedClearTimerActive: bannedClearTimer != null,
       playStatus: els.playStatus ? els.playStatus.textContent || "" : "",
     }),
-    openTop10,
     submitAuth,
     loadPlayersStore,
     getCurrentPlayer: () => currentPlayer,
