@@ -112,8 +112,7 @@
       <p id="leaderboard-status" class="leaderboard-status" aria-live="polite"></p>
       <div class="cta-row">
         <button type="button" id="btn-solo" class="btn btn-primary">Alleen spelen</button>
-        <button type="button" id="btn-hotseat" class="btn btn-ghost">Met twee (toestel)</button>
-        <button type="button" id="btn-duo" class="btn btn-ghost">Met twee (internet)</button>
+        <button type="button" id="btn-duo" class="btn btn-ghost">Twee spelers</button>
         <button type="button" id="btn-top10" class="btn btn-ghost">Top 10</button>
         <button type="button" id="btn-settings" class="btn btn-ghost">Instellingen</button>
         <button type="button" id="btn-other-games" class="btn btn-ghost">Andere spellen</button>
@@ -159,22 +158,27 @@
   </div>
 
   <!-- DUO LOBBY -->
-  <section id="screen-duo" class="screen" aria-label="Met twee via internet" hidden>
+  <section id="screen-duo" class="screen" aria-label="Twee spelers" hidden>
     <div class="panel">
-      <h2>Met twee (internet)</h2>
+      <h2>Twee spelers</h2>
       <p class="panel-text">
-        Maak een kamer, deel de 6-lettercode. Om de beurt gooien en scoren — zelfde dobbelstenen en scoreblad op beide schermen.
+        Online beurt om beurt via internet (of twee tabs op één pc). Maak een kamer, deel de 6-lettercode of de deelbare link.
+        Om de beurt gooien en scoren — zelfde dobbelstenen en scoreblad op beide schermen.
       </p>
-      <p class="field-note">Beide toestellen: <strong>Nu updaten</strong> tot <strong id="duo-version-hint">2026.0002</strong>. Host-scherm open laten.</p>
+      <p class="field-note">Beide toestellen: <strong>Nu updaten</strong> tot <strong id="duo-version-hint">2026.0003</strong>. Host-scherm open laten.</p>
       <div class="cta-row">
         <button type="button" id="btn-host" class="btn btn-primary">Kamer maken</button>
         <button type="button" id="btn-join-show" class="btn btn-ghost">Joinen</button>
       </div>
       <div id="duo-host-box" class="duo-box" hidden>
-        <p class="field-note">Deel deze code met je tegenstander:</p>
+        <p class="field-note">Deel deze code of link met je tegenstander:</p>
         <p id="duo-room-code" class="room-code" aria-live="polite">······</p>
+        <p id="duo-share-link" class="field-note duo-share-link" hidden aria-live="polite"></p>
         <p id="duo-host-status" class="field-note">Laat dit scherm open tot de ander verbonden is.</p>
-        <button type="button" id="btn-copy-code" class="btn btn-ghost btn-compact" hidden>Code kopiëren</button>
+        <div class="cta-row">
+          <button type="button" id="btn-copy-code" class="btn btn-ghost btn-compact" hidden>Code kopiëren</button>
+          <button type="button" id="btn-copy-link" class="btn btn-ghost btn-compact" hidden>Link kopiëren</button>
+        </div>
       </div>
       <div id="duo-join-box" class="duo-box" hidden>
         <label class="field">
@@ -196,7 +200,7 @@
       <h2>Instellingen</h2>
       <div class="field">
         <span>App-versie</span>
-        <p id="app-version-label" class="version-label">Versie 2026.0002</p>
+        <p id="app-version-label" class="version-label">Versie 2026.0003</p>
         <button type="button" id="btn-check-update" class="btn btn-ghost btn-compact">
           Controleren op update
         </button>

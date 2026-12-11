@@ -1,6 +1,6 @@
 /**
- * Playwright: duo-synchronisatie Yahtzee (host + guest, BroadcastChannel/local).
- * Controleert zelfde dobbelstenen, hold, score en rematch.
+ * Playwright: Yahtzee duo via kamer-flow (twee aparte browsercontexts).
+ * Dekking: connect, dobbel/hold/score-sync, HUD, rematch, reconnect/resync, room-link.
  */
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
@@ -58,13 +58,29 @@ async function seed(context, name) {
         JSON.stringify({
           lastPlayer: name,
           accounts: {
-            [name]: { passHash: hash, createdAt: Date.now(), email: `${name.toLowerCase()}@example.com` },
+            [name]: {
+              passHash: hash,
+              createdAt: Date.now(),
+              email: `${name.toLowerCase()}@example.com`,
+            },
           },
         })
       );
       localStorage.setItem("yahtzee-install-dismiss-v1", "1");
     },
     { hash, name }
+  );
+}
+
+async function waitPlay(page) {
+  await page.waitForSelector("#screen-play.active", { timeout: 20000 });
+}
+
+async function waitScoring(page) {
+  await page.waitForFunction(
+    () => window.__yahtzeeTest?.getState?.()?.phase === "scoring",
+    null,
+    { timeout: 8000 }
   );
 }
 
@@ -87,40 +103,47 @@ async function main() {
   await host.waitForSelector("#screen-start.active");
   await guest.waitForSelector("#screen-start.active");
 
+  // Geen lokale hot-seat in het menu
+  assert.equal(await host.locator("#btn-hotseat").count(), 0);
+  assert.equal(await host.locator("#btn-duo").innerText(), "Twee spelers");
+
   await host.click("#btn-duo");
   await host.waitForSelector("#screen-duo.active");
+  assert.match(await host.locator("#screen-duo h2").innerText(), /Twee spelers/i);
   await host.click("#btn-host");
   await host.waitForFunction(() => {
     const t = document.getElementById("duo-room-code")?.textContent || "";
     return t.length === 6 && t !== "······";
   });
-  const code = await host.locator("#duo-room-code").innerText();
+  const code = (await host.locator("#duo-room-code").innerText()).trim();
+  assert.equal(code.length, 6);
+  await host.waitForSelector("#duo-share-link:not([hidden])");
+  const shareLink = await host.locator("#duo-share-link").innerText();
+  assert.match(shareLink, new RegExp(`[?&]room=${code}`, "i"));
+  assert.equal(await host.locator("#btn-copy-link").isVisible(), true);
 
-  await guest.click("#btn-duo");
-  await guest.waitForSelector("#screen-duo.active");
-  await guest.click("#btn-join-show");
-  await guest.fill("#duo-join-code", code);
-  await guest.click("#btn-join");
+  // Gast joint via deelbare link (?room=)
+  await guest.goto(`${base}/yahtzee/?room=${code}`, { waitUntil: "networkidle" });
+  await waitPlay(host);
+  await waitPlay(guest);
 
-  await host.waitForSelector("#screen-play.active", { timeout: 20000 });
-  await guest.waitForSelector("#screen-play.active", { timeout: 20000 });
+  const namesHost = await host.evaluate(() => window.__yahtzeeTest.getState().playerNames);
+  const namesGuest = await guest.evaluate(() => window.__yahtzeeTest.getState().playerNames);
+  assert.deepEqual(namesHost, ["YzHost", "YzGast"]);
+  assert.deepEqual(namesGuest, ["YzHost", "YzGast"]);
 
   // Host gooit — knop uit tijdens animatie; beide wachten op einde
   const hostRoll = host.locator("#btn-roll");
   await hostRoll.click();
   assert.equal(await hostRoll.isDisabled(), true, "host Gooi uit tijdens rol");
-  await host.waitForFunction(
-    () => window.__yahtzeeTest?.getState?.()?.phase === "scoring",
-    null,
-    { timeout: 5000 }
-  );
+  await waitScoring(host);
   await guest.waitForFunction(
     () => {
       const st = window.__yahtzeeTest?.getState?.();
       return st && st.hasRolled && st.phase === "scoring";
     },
     null,
-    { timeout: 5000 }
+    { timeout: 8000 }
   );
   await host.waitForTimeout(100);
   await guest.waitForTimeout(100);
@@ -160,14 +183,67 @@ async function main() {
   assert.equal(hostActive, 1);
   assert.equal(guestActive, 1);
 
-  // Resync-knop bestaat
+  // Resync-knop + HUD
   assert.equal(await host.locator("#btn-duo-resync").isVisible(), true);
   assert.equal(await guest.locator("#btn-duo-resync").isVisible(), true);
-
   const hostHud = await host.locator("#duo-link-hud").innerText();
-  assert.match(hostHud, /verbonden|seq/i);
+  assert.match(hostHud, /verbonden/i);
+  assert.match(hostHud, /seq/i);
 
-  console.log("yahtzee-duo-sync.mjs: OK");
+  // Reconnect/resync: guest divergeren, dan Opnieuw synchroniseren
+  await guest.evaluate(() => {
+    window.__yahtzeeTest.forceDice([6, 6, 6, 6, 6]);
+  });
+  const diverged = await guest.evaluate(() => window.__yahtzeeTest.getState().dice);
+  assert.deepEqual(diverged, [6, 6, 6, 6, 6]);
+  await guest.click("#btn-duo-resync");
+  await guest.waitForFunction(
+    () => {
+      const st = window.__yahtzeeTest?.getState?.();
+      return st && st.activePlayer === 1 && JSON.stringify(st.dice) !== JSON.stringify([6, 6, 6, 6, 6]);
+    },
+    null,
+    { timeout: 8000 }
+  );
+  const hostAfterResync = await host.evaluate(() => window.__yahtzeeTest.getState());
+  const guestAfterResync = await guest.evaluate(() => window.__yahtzeeTest.getState());
+  assert.deepEqual(guestAfterResync.dice, hostAfterResync.dice, "resync herstelt dice");
+  assert.equal(guestAfterResync.activePlayer, hostAfterResync.activePlayer);
+  assert.equal(guestAfterResync.duoSeq, hostAfterResync.duoSeq);
+
+  // Speel tot einde (host-authoritative snapshots) + rematch
+  await host.evaluate(() => window.__yahtzeeTest.fillRemainingWithZero());
+  await host.waitForSelector("#screen-win.active", { timeout: 10000 });
+  await guest.waitForSelector("#screen-win.active", { timeout: 10000 });
+  assert.equal(await host.locator("#btn-win-again").innerText(), "Nog een keer");
+  assert.equal(await guest.locator("#btn-win-again").innerText(), "Nog een keer");
+
+  await guest.click("#btn-win-again");
+  await host.waitForSelector("#screen-play.active", { timeout: 10000 });
+  await guest.waitForSelector("#screen-play.active", { timeout: 10000 });
+  const rematchHost = await host.evaluate(() => window.__yahtzeeTest.getState());
+  const rematchGuest = await guest.evaluate(() => window.__yahtzeeTest.getState());
+  assert.equal(rematchHost.mode, "duo");
+  assert.equal(rematchGuest.mode, "duo");
+  assert.equal(rematchHost.activePlayer, 0);
+  assert.equal(rematchGuest.activePlayer, 0);
+  assert.equal(rematchHost.hasRolled, false);
+  assert.equal(rematchGuest.hasRolled, false);
+  assert.deepEqual(rematchHost.playerNames, ["YzHost", "YzGast"]);
+  assert.deepEqual(rematchGuest.playerNames, ["YzHost", "YzGast"]);
+  assert.match(await host.locator("#duo-link-hud").innerText(), /verbonden|seq/i);
+
+  // Verborgen hotseat-URL blijft werken (niet in menu)
+  const ctxLocal = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  await seed(ctxLocal, "YzLocal");
+  const local = await ctxLocal.newPage();
+  await local.goto(`${base}/yahtzee/?hotseat=1&p2=GastTest`, { waitUntil: "networkidle" });
+  await local.waitForSelector("#screen-play.active", { timeout: 10000 });
+  const localState = await local.evaluate(() => window.__yahtzeeTest.getState());
+  assert.equal(localState.mode, "hotseat");
+  assert.deepEqual(localState.playerNames, ["YzLocal", "GastTest"]);
+
+  console.log("yahtzee-duo-sync.mjs: OK (kamer + rematch + reconnect + room-link)");
   await browser.close();
   server.close();
 }

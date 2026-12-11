@@ -82,7 +82,7 @@ async function main() {
     const r = await fetch("./version.json", { cache: "no-store" });
     return (await r.json()).version;
   });
-  assert.equal(ver, "2026.0002");
+  assert.equal(ver, "2026.0003");
 
   await page.click("#btn-solo");
   await page.waitForSelector("#screen-play.active");

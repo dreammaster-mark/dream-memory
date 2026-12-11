@@ -57,6 +57,10 @@
   let duoHostName = "Host";
   let lastSnapshot = null;
   let rematchPending = false;
+  /** Pending join from ?room=CODE deep link */
+  let pendingRoomCode = null;
+  /** Active hosted room code (for shareable link) */
+  let hostedRoomCode = null;
 
   /** @type {Array<{name:string,score:number,at?:string}>} */
   let topList = [];
@@ -395,6 +399,7 @@
       pendingEmailPlayer = null;
       applyPlayerSession(name);
       closeAuth();
+      afterPlayerReady();
       return;
     }
 
@@ -424,6 +429,7 @@
       }
       applyPlayerSession(existing);
       closeAuth();
+      afterPlayerReady();
       return;
     }
 
@@ -441,6 +447,7 @@
     notifyPlayerRegistration(store, name, emailCheck.email);
     applyPlayerSession(name);
     closeAuth();
+    afterPlayerReady();
   }
 
   function requirePlayer() {
@@ -815,10 +822,108 @@
     const connected = stats && stats.connected;
     const bits = [];
     if (connected) bits.push("verbonden");
+    else if (extra === "verbroken") bits.push("verbroken");
     else bits.push("verbinden…");
     bits.push(`seq ${lastAppliedSeq || duoSeq}`);
-    if (extra) bits.push(String(extra));
+    if (extra && extra !== "verbroken") bits.push(String(extra));
     el.textContent = bits.join(" · ");
+  }
+
+  function normalizeRoomCode(raw) {
+    if (window.YahtzeeDuo?.normalizeCode) return window.YahtzeeDuo.normalizeCode(raw);
+    return String(raw || "")
+      .toUpperCase()
+      .replace(/[^A-Z0-9]/g, "")
+      .slice(0, 6);
+  }
+
+  function roomShareUrl(code) {
+    const clean = normalizeRoomCode(code);
+    if (!clean || clean.length < 6) return "";
+    try {
+      const url = new URL(window.location.href);
+      url.search = "";
+      url.hash = "";
+      url.searchParams.set("room", clean);
+      return url.toString();
+    } catch {
+      return `?room=${clean}`;
+    }
+  }
+
+  function updateShareLinkUi(code) {
+    const linkEl = $("duo-share-link");
+    const copyLink = $("btn-copy-link");
+    const share = roomShareUrl(code);
+    if (linkEl) {
+      if (share) {
+        linkEl.textContent = share;
+        linkEl.hidden = false;
+        linkEl.removeAttribute("hidden");
+      } else {
+        linkEl.textContent = "";
+        linkEl.hidden = true;
+        linkEl.setAttribute("hidden", "");
+      }
+    }
+    if (copyLink) {
+      if (share) {
+        copyLink.hidden = false;
+        copyLink.removeAttribute("hidden");
+      } else {
+        copyLink.hidden = true;
+        copyLink.setAttribute("hidden", "");
+      }
+    }
+  }
+
+  function clearRoomQueryFromUrl() {
+    try {
+      const url = new URL(window.location.href);
+      if (!url.searchParams.has("room") && !url.searchParams.has("hotseat")) return;
+      url.searchParams.delete("room");
+      // keep hotseat only for the current load; strip after boot so refresh is clean
+      url.searchParams.delete("hotseat");
+      window.history.replaceState({}, "", url.pathname + (url.search ? url.search : "") + url.hash);
+    } catch {
+      /* ignore */
+    }
+  }
+
+  function readBootParams() {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const room = normalizeRoomCode(params.get("room"));
+      if (room && room.length === 6) pendingRoomCode = room;
+      return {
+        room: pendingRoomCode,
+        hotseat: params.get("hotseat") === "1" || params.get("hotseat") === "true",
+      };
+    } catch {
+      return { room: null, hotseat: false };
+    }
+  }
+
+  /** PeerJS is loaded with defer — wait before WebRTC host/join (esp. ?room= deep link). */
+  function waitForPeerJs(timeoutMs = 10000) {
+    return new Promise((resolve, reject) => {
+      if (typeof window.Peer === "function") {
+        resolve();
+        return;
+      }
+      const started = Date.now();
+      const timer = window.setInterval(() => {
+        if (typeof window.Peer === "function") {
+          window.clearInterval(timer);
+          resolve();
+          return;
+        }
+        if (Date.now() - started >= timeoutMs) {
+          window.clearInterval(timer);
+          reject(new Error("PeerJS niet geladen. Vernieuw de pagina of tik Nu updaten."));
+        }
+      }, 40);
+    });
   }
 
   function renderDice(rollOpts) {
@@ -1355,11 +1460,19 @@
 
   async function hostRoom() {
     if (!requirePlayer()) return;
+    try {
+      await waitForPeerJs();
+    } catch (err) {
+      const st = $("duo-host-status");
+      if (st) st.textContent = err instanceof Error ? err.message : "PeerJS ontbreekt.";
+      return;
+    }
     ensureDuo();
     isHost = true;
     phase = "idle";
     mode = "duo";
     duoHostName = currentPlayer || "Host";
+    hostedRoomCode = null;
     const hostBox = $("duo-host-box");
     const joinBox = $("duo-join-box");
     if (hostBox) {
@@ -1372,31 +1485,39 @@
     }
     const codeEl = $("duo-room-code");
     const copyBtn = $("btn-copy-code");
+    const copyLink = $("btn-copy-link");
     const st = $("duo-host-status");
+    if (codeEl) codeEl.textContent = "······";
+    updateShareLinkUi("");
+    if (copyBtn) {
+      copyBtn.hidden = true;
+      copyBtn.setAttribute("hidden", "");
+    }
+    if (copyLink) {
+      copyLink.hidden = true;
+      copyLink.setAttribute("hidden", "");
+    }
     if (st) st.textContent = "Kamer maken…";
     try {
       const code = await duo.host();
+      hostedRoomCode = code;
       if (codeEl) codeEl.textContent = code;
+      updateShareLinkUi(code);
       if (copyBtn) {
         copyBtn.hidden = false;
         copyBtn.removeAttribute("hidden");
       }
-      if (st) st.textContent = "Wachten op tegenstander… Laat dit scherm open.";
+      if (st) st.textContent = "Laat dit scherm open tot de ander verbonden is.";
     } catch (err) {
       if (st) st.textContent = err instanceof Error ? err.message : "Kamer maken mislukt.";
     }
   }
 
-  async function joinRoom() {
+  async function joinRoom(codeOverride) {
     if (!requirePlayer()) return;
     const input = /** @type {HTMLInputElement|null} */ ($("duo-join-code"));
     const err = $("duo-join-error");
-    const code = window.YahtzeeDuo.normalizeCode
-      ? window.YahtzeeDuo.normalizeCode(input?.value)
-      : String(input?.value || "")
-          .toUpperCase()
-          .replace(/[^A-Z0-9]/g, "")
-          .slice(0, 6);
+    const code = normalizeRoomCode(codeOverride ?? input?.value);
     if (!code || code.length < 6) {
       if (err) {
         err.textContent = "Voer een geldige 6-lettercode in.";
@@ -1405,15 +1526,17 @@
       }
       return;
     }
-    ensureDuo();
-    isHost = false;
-    mode = "duo";
-    phase = "idle";
+    if (input && codeOverride) input.value = code;
     if (err) {
       err.hidden = true;
       err.setAttribute("hidden", "");
     }
     try {
+      await waitForPeerJs();
+      ensureDuo();
+      isHost = false;
+      mode = "duo";
+      phase = "idle";
       await duo.join(code);
     } catch (e) {
       if (err) {
@@ -1422,6 +1545,43 @@
         err.removeAttribute("hidden");
       }
     }
+  }
+
+  function openDuoLobby({ joinCode } = {}) {
+    showScreen("duo");
+    const hostBox = $("duo-host-box");
+    const joinBox = $("duo-join-box");
+    if (hostBox) {
+      hostBox.hidden = true;
+      hostBox.setAttribute("hidden", "");
+    }
+    if (joinBox) {
+      joinBox.hidden = true;
+      joinBox.setAttribute("hidden", "");
+    }
+    if (joinCode) {
+      const input = /** @type {HTMLInputElement|null} */ ($("duo-join-code"));
+      if (input) input.value = joinCode;
+      if (joinBox) {
+        joinBox.hidden = false;
+        joinBox.removeAttribute("hidden");
+      }
+    }
+  }
+
+  function maybeAutoJoinFromLink() {
+    if (!pendingRoomCode || !currentPlayer) return;
+    const code = pendingRoomCode;
+    pendingRoomCode = null;
+    clearRoomQueryFromUrl();
+    openDuoLobby({ joinCode: code });
+    const st = $("duo-join-error");
+    if (st) {
+      st.textContent = "Verbinden…";
+      st.hidden = false;
+      st.removeAttribute("hidden");
+    }
+    joinRoom(code).catch(() => {});
   }
 
   function leaveDuo() {
@@ -1437,6 +1597,8 @@
     mode = null;
     phase = "idle";
     lastSnapshot = null;
+    hostedRoomCode = null;
+    updateShareLinkUi("");
     showScreen("start");
     updateDuoChrome();
   }
@@ -1462,7 +1624,30 @@
   }
 
   /* ——— boot / bindings ——— */
+  function maybeStartHotseatFromUrl(hotseatFlag) {
+    if (!hotseatFlag || !currentPlayer) return false;
+    // Hidden local test mode for Playwright — not shown in the player menu.
+    const params = new URLSearchParams(window.location.search);
+    const p2raw = params.get("p2") || "Speler 2";
+    const name2 = normalizeName(p2raw) || "Speler 2";
+    clearRoomQueryFromUrl();
+    startNewGame("hotseat", [currentPlayer, name2]);
+    return true;
+  }
+
+  function afterPlayerReady() {
+    const boot = readBootParams();
+    if (maybeStartHotseatFromUrl(boot.hotseat)) return;
+    if (boot.room) {
+      pendingRoomCode = boot.room;
+      maybeAutoJoinFromLink();
+      return;
+    }
+    clearRoomQueryFromUrl();
+  }
+
   function bootSession() {
+    readBootParams();
     const store = loadPlayersStore();
     if (store.lastPlayer && store.accounts[store.lastPlayer]) {
       if (!accountHasEmail(store.accounts[store.lastPlayer])) {
@@ -1471,6 +1656,7 @@
         return;
       }
       applyPlayerSession(store.lastPlayer);
+      afterPlayerReady();
       return;
     }
     openAuth("boot");
@@ -1489,25 +1675,9 @@
       if (!requirePlayer()) return;
       startNewGame("solo", [currentPlayer]);
     });
-    $("btn-hotseat")?.addEventListener("click", () => {
-      if (!requirePlayer()) return;
-      const p2 = window.prompt("Naam speler 2 (max. 10 tekens)", "Speler 2");
-      const name2 = normalizeName(p2 || "Speler 2") || "Speler 2";
-      startNewGame("hotseat", [currentPlayer, name2]);
-    });
     $("btn-duo")?.addEventListener("click", () => {
       if (!requirePlayer()) return;
-      showScreen("duo");
-      const hostBox = $("duo-host-box");
-      const joinBox = $("duo-join-box");
-      if (hostBox) {
-        hostBox.hidden = true;
-        hostBox.setAttribute("hidden", "");
-      }
-      if (joinBox) {
-        joinBox.hidden = true;
-        joinBox.setAttribute("hidden", "");
-      }
+      openDuoLobby();
     });
     $("btn-duo-back")?.addEventListener("click", () => {
       leaveDuo();
@@ -1531,11 +1701,23 @@
       joinRoom().catch(() => {});
     });
     $("btn-copy-code")?.addEventListener("click", async () => {
-      const code = $("duo-room-code")?.textContent || "";
+      const code = hostedRoomCode || $("duo-room-code")?.textContent || "";
       try {
         await navigator.clipboard.writeText(code);
         const st = $("duo-host-status");
         if (st) st.textContent = "Code gekopieerd.";
+      } catch {
+        /* ignore */
+      }
+    });
+    $("btn-copy-link")?.addEventListener("click", async () => {
+      const code = hostedRoomCode || $("duo-room-code")?.textContent || "";
+      const link = roomShareUrl(code);
+      if (!link) return;
+      try {
+        await navigator.clipboard.writeText(link);
+        const st = $("duo-host-status");
+        if (st) st.textContent = "Link gekopieerd.";
       } catch {
         /* ignore */
       }
@@ -1590,6 +1772,12 @@
       applyPlayerSession(name || currentPlayer || "Test");
       startNewGame("solo", [currentPlayer]);
     },
+    /** Local hot-seat for Playwright only (no menu button). */
+    startHotseat(name1, name2) {
+      applyPlayerSession(name1 || currentPlayer || "Test");
+      const p2 = normalizeName(name2 || "Speler 2") || "Speler 2";
+      startNewGame("hotseat", [currentPlayer, p2]);
+    },
     forceDice(values) {
       dice = values.slice();
       hasRolled = true;
@@ -1600,6 +1788,12 @@
     },
     score(key) {
       applyScore(key);
+    },
+    rematch() {
+      requestRematch();
+    },
+    resync() {
+      requestResync();
     },
     getState() {
       return {
@@ -1614,6 +1808,9 @@
         sheets: sheets.map(cloneSheet),
         totals: sheets.map((sh) => S().grandTotal(sh)),
         duoSeq: lastAppliedSeq,
+        isHost,
+        playerNames: playerNames.slice(),
+        connected: Boolean(duo && typeof duo.getStats === "function" && duo.getStats().connected),
       };
     },
     fillRemainingWithZero() {
