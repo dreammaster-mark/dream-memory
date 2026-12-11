@@ -649,6 +649,21 @@ body {
   font-weight: 600;
 }
 
+.add-word-panel {
+  width: min(100%, 420px);
+  text-align: left;
+}
+
+.add-word-panel h2,
+.add-word-panel .wordlist-hint,
+.add-word-panel .cta-row {
+  text-align: center;
+}
+
+.add-word-panel .field {
+  margin-top: 0.35rem;
+}
+
 .screen-start {
   position: relative;
 }
