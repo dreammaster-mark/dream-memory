@@ -6,6 +6,8 @@
   const PLAYERS_KEY = "dream-memory-players-v1";
   const CUSTOM_WORDS_KEY = "woordpuzzels-custom-words-v1";
   const LOCAL_TOP_KEY = "woordpuzzels-top10-local-v1";
+  /** Gedeelde toegevoegde woorden (alle spelers); wachtwoord hoort hier niet in. */
+  const LOCAL_SHARED_WORDS_KEY = "woordpuzzels-shared-words-v1";
   const NAME_MAX = 10;
   const GAME_ID = "woordpuzzels";
   const GAME_NAME = "Woordpuzzels";
@@ -14,6 +16,9 @@
   const SCORE_KEYS = ["2", "3", "4", "5", "6", "7", "8", "auto"];
   const WORD_LENS = [2, 3, 4, 5, 6, 7, 8];
   const KB_ROWS = ["QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM"];
+  /** SHA-256("qwerty12") — client-side hash-check, geen echte beveiliging. */
+  const ADD_WORD_PASS_HASH =
+    "9c6d405bba2db24bfbd22fc7ff74b39bd9c5e9c6ce66299c6519be517e6ed7c6";
 
   /**
    * Gedeelde top 10 via jsonstorage.com (aparte bin t.o.v. memory/schuifspel).
@@ -22,6 +27,11 @@
    */
   const REMOTE_BIN_URL = "https://jsonstorage.com/Euuy41uqX9X71J";
   const REMOTE_BIN_KEY = "ECWuEQwNYzHwN4tXFTGsJURGFZw4Ffhd";
+  /**
+   * Gedeelde toegevoegde woorden (aparte bin; geen wachtwoord in de payload).
+   */
+  const WORDS_BIN_URL = "https://jsonstorage.com/LbXnMXdebaUg7v";
+  const WORDS_BIN_KEY = "_IbpRwylcUc4atDngrvf2AmKV4jkerYp";
   const KEEP_ALIVE_MS = 20 * 24 * 60 * 60 * 1000;
 
   const screens = {
@@ -69,6 +79,13 @@
     wordlistBanner: document.getElementById("wordlist-banner"),
     btnWordlistSave: document.getElementById("btn-wordlist-save"),
     btnWordlistBack: document.getElementById("btn-wordlist-back"),
+    btnAddWord: document.getElementById("btn-add-word"),
+    screenAddWord: document.getElementById("screen-add-word"),
+    addWordInput: document.getElementById("add-word-input"),
+    addWordPass: document.getElementById("add-word-pass"),
+    addWordStatus: document.getElementById("add-word-status"),
+    btnAddWordSave: document.getElementById("btn-add-word-save"),
+    btnAddWordBack: document.getElementById("btn-add-word-back"),
   };
 
   /** @type {{ maxTries: number, duoTurnSec: number }} */
@@ -115,6 +132,14 @@
   let remoteOk = false;
   let remoteMessage = "";
   let remoteUpdatedAt = "";
+  /** @type {Record<string, string[]>} */
+  let sharedWordsByLen = emptySharedWords();
+  let sharedWordsUpdatedAt = "";
+  let sharedWordsRemoteOk = false;
+  /** Voorkomt dubbele submitGuess (auto-check + Enter / mobiel toetsenbord). */
+  let submitInFlight = false;
+  /** Na auto-check één Enter negeren (mobiel stuurt vaak Enter na de laatste letter). */
+  let skipNextEnter = false;
 
   /** @type {InstanceType<typeof window.WoordDuo.DuoSession> | null} */
   let duo = null;
@@ -793,6 +818,13 @@
 
   function emptyTopBoards() {
     /** @type {Record<string, Array<{name:string,timeMs:number,attempts:number,at?:string}>>} */
+    const o = {};
+    for (const n of WORD_LENS) o[String(n)] = [];
+    return o;
+  }
+
+  function emptySharedWords() {
+    /** @type {Record<string, string[]>} */
     const o = {};
     for (const n of WORD_LENS) o[String(n)] = [];
     return o;
@@ -1531,15 +1563,133 @@
     const out = [];
     if (!Array.isArray(words)) return out;
     for (const item of words) {
-      const w = String(item || "")
-        .trim()
-        .toUpperCase();
+      const w = normalizeWord(String(item || ""), n);
       if (w.length !== n) continue;
       if (seen.has(w)) continue;
       seen.add(w);
       out.push(w);
     }
     return out;
+  }
+
+  function mergeWordLists(...lists) {
+    const seen = new Set();
+    const out = [];
+    for (const list of lists) {
+      if (!Array.isArray(list)) continue;
+      for (const item of list) {
+        const w = String(item || "").toUpperCase();
+        if (!w || seen.has(w)) continue;
+        seen.add(w);
+        out.push(w);
+      }
+    }
+    return out;
+  }
+
+  function sanitizeSharedWords(raw) {
+    const out = emptySharedWords();
+    const src =
+      raw && typeof raw === "object"
+        ? raw.words && typeof raw.words === "object"
+          ? raw.words
+          : raw
+        : {};
+    for (const n of WORD_LENS) {
+      const key = String(n);
+      out[key] = normalizeWordList(src[key], n);
+    }
+    return out;
+  }
+
+  function loadLocalSharedWords() {
+    try {
+      const raw = localStorage.getItem(LOCAL_SHARED_WORDS_KEY);
+      if (!raw) return emptySharedWords();
+      return sanitizeSharedWords(JSON.parse(raw));
+    } catch {
+      return emptySharedWords();
+    }
+  }
+
+  function saveLocalSharedWords(words) {
+    try {
+      localStorage.setItem(
+        LOCAL_SHARED_WORDS_KEY,
+        JSON.stringify({ v: 1, words, updatedAt: sharedWordsUpdatedAt || null })
+      );
+    } catch {
+      /* ignore */
+    }
+  }
+
+  function mergeSharedWordMaps(a, b) {
+    const out = emptySharedWords();
+    for (const n of WORD_LENS) {
+      const key = String(n);
+      out[key] = mergeWordLists(a[key] || [], b[key] || []);
+    }
+    return out;
+  }
+
+  async function fetchRemoteSharedWords() {
+    const bust = `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const res = await fetch(`${WORDS_BIN_URL}?_=${bust}`, {
+      cache: "no-store",
+      headers: { Accept: "application/json" },
+    });
+    if (!res.ok) throw new Error(`GET words ${res.status}`);
+    const json = await res.json();
+    if (json && typeof json.updatedAt === "string") {
+      sharedWordsUpdatedAt = json.updatedAt;
+    }
+    return { words: sanitizeSharedWords(json), updatedAt: sharedWordsUpdatedAt };
+  }
+
+  async function putRemoteSharedWords(words) {
+    const body = JSON.stringify({
+      v: 1,
+      game: "woordpuzzels-words",
+      words,
+      updatedAt: new Date().toISOString(),
+    });
+    const res = await fetch(WORDS_BIN_URL, {
+      method: "PUT",
+      cache: "no-store",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Bin-Key": WORDS_BIN_KEY,
+      },
+      body,
+    });
+    if (!res.ok) throw new Error(`PUT words ${res.status}`);
+    sharedWordsUpdatedAt = JSON.parse(body).updatedAt;
+  }
+
+  async function refreshSharedWords({ silent } = { silent: false }) {
+    const local = loadLocalSharedWords();
+    sharedWordsByLen = local;
+    try {
+      const remote = await fetchRemoteSharedWords();
+      sharedWordsByLen = mergeSharedWordMaps(remote.words, local);
+      saveLocalSharedWords(sharedWordsByLen);
+      const age = remote.updatedAt
+        ? Date.now() - Date.parse(remote.updatedAt)
+        : Number.POSITIVE_INFINITY;
+      if (!Number.isFinite(age) || age >= KEEP_ALIVE_MS) {
+        try {
+          await putRemoteSharedWords(sharedWordsByLen);
+        } catch {
+          /* keepalive mag falen */
+        }
+      }
+      sharedWordsRemoteOk = true;
+    } catch (err) {
+      sharedWordsRemoteOk = false;
+      sharedWordsByLen = local;
+      if (!silent) console.warn("shared words remote", err);
+    }
+    return sharedWordsByLen;
   }
 
   function loadCustomWords(len) {
@@ -1564,19 +1714,145 @@
     return [];
   }
 
+  function sharedWordList(len) {
+    const n = clampLen(len || activeWordLen());
+    return normalizeWordList(sharedWordsByLen[String(n)] || [], n);
+  }
+
   function wordList(len) {
     const n = len || activeWordLen();
     const custom = loadCustomWords(n);
-    if (custom && custom.length) return custom;
-    return defaultWordList(n);
+    const base = custom && custom.length ? custom : defaultWordList(n);
+    return mergeWordLists(base, sharedWordList(n));
+  }
+
+  function allKnownWordsForLen(len) {
+    const n = clampLen(len);
+    return new Set(mergeWordLists(defaultWordList(n), sharedWordList(n), loadCustomWords(n) || []));
   }
 
   function editorSourceWords(len) {
-    const custom = loadCustomWords(len);
-    if (custom && custom.length) return custom.slice().sort((a, b) => a.localeCompare(b, "nl"));
-    return defaultWordList(len)
+    return wordList(len)
       .slice()
       .sort((a, b) => a.localeCompare(b, "nl"));
+  }
+
+  async function sha256Hex(text) {
+    const data = new TextEncoder().encode(String(text || ""));
+    const digest = await crypto.subtle.digest("SHA-256", data);
+    return Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("");
+  }
+
+  function setAddWordStatus(msg, isError) {
+    if (!els.addWordStatus) return;
+    els.addWordStatus.textContent = msg || "";
+    els.addWordStatus.classList.toggle("is-error", !!isError);
+  }
+
+  function openAddWordOverlay() {
+    if (!requirePlayer()) return;
+    setAddWordStatus("");
+    if (els.addWordInput) els.addWordInput.value = "";
+    if (els.addWordPass) els.addWordPass.value = "";
+    if (els.screenAddWord) {
+      els.screenAddWord.hidden = false;
+      els.screenAddWord.removeAttribute("hidden");
+    }
+    els.addWordInput?.focus();
+  }
+
+  function closeAddWordOverlay() {
+    if (!els.screenAddWord) return;
+    els.screenAddWord.hidden = true;
+    els.screenAddWord.setAttribute("hidden", "");
+    setAddWordStatus("");
+    if (els.addWordPass) els.addWordPass.value = "";
+  }
+
+  /**
+   * Valideert en voegt een gedeeld woord toe (wachtwoord via SHA-256, geen plaintext in opslag).
+   * @param {string} rawWord
+   * @param {string} password
+   */
+  async function addSharedWord(rawWord, password) {
+    const normalized = normalizeWord(rawWord, MAX_LEN);
+    if (!normalized || !/^[A-Z]+$/.test(normalized)) {
+      return { ok: false, error: "Alleen letters zijn toegestaan." };
+    }
+    if (normalized.length < MIN_LEN || normalized.length > MAX_LEN) {
+      return {
+        ok: false,
+        error: `Woordlengte moet tussen ${MIN_LEN} en ${MAX_LEN} letters liggen.`,
+      };
+    }
+    const n = normalized.length;
+    if (allKnownWordsForLen(n).has(normalized)) {
+      return { ok: false, error: "Dit woord staat al in de lijst." };
+    }
+    const hash = await sha256Hex(password);
+    if (hash !== ADD_WORD_PASS_HASH) {
+      return {
+        ok: false,
+        error:
+          "Verkeerd wachtwoord. Niets opgeslagen. (Client-side check — geen echte beveiliging.)",
+      };
+    }
+
+    const local = loadLocalSharedWords();
+    const nextLocal = mergeSharedWordMaps(local, {
+      ...emptySharedWords(),
+      [String(n)]: [normalized],
+    });
+    sharedWordsByLen = nextLocal;
+    saveLocalSharedWords(sharedWordsByLen);
+
+    try {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const remote = await fetchRemoteSharedWords();
+        const next = mergeSharedWordMaps(remote.words, {
+          ...emptySharedWords(),
+          [String(n)]: [normalized],
+        });
+        await putRemoteSharedWords(next);
+        sharedWordsByLen = mergeSharedWordMaps(next, nextLocal);
+        saveLocalSharedWords(sharedWordsByLen);
+        sharedWordsRemoteOk = true;
+        break;
+      }
+    } catch {
+      sharedWordsRemoteOk = false;
+      return {
+        ok: true,
+        word: normalized,
+        remote: false,
+        message:
+          "Woord lokaal bewaard — online opslag niet bereikbaar; later synct het mee.",
+      };
+    }
+    return {
+      ok: true,
+      word: normalized,
+      remote: true,
+      message: `Toegevoegd: ${normalized} (${n} letters) — beschikbaar voor alle spelers.`,
+    };
+  }
+
+  async function saveAddWordFromUi() {
+    const word = els.addWordInput?.value || "";
+    const pass = els.addWordPass?.value || "";
+    setAddWordStatus("Bezig met opslaan…");
+    const result = await addSharedWord(word, pass);
+    if (!result.ok) {
+      setAddWordStatus(result.error || "Opslaan mislukt.", true);
+      return result;
+    }
+    if (els.addWordPass) els.addWordPass.value = "";
+    if (els.addWordInput) els.addWordInput.value = "";
+    setAddWordStatus(result.message || "Opgeslagen.");
+    setWordlistBanner(result.message || `Toegevoegd: ${result.word}`);
+    return result;
   }
 
   function syncWordlistButton() {
@@ -2115,6 +2391,7 @@
   }
 
   function submitGuess() {
+    if (submitInFlight) return;
     if (finished) return;
     if (mode === "duo" && !isMyTurn()) {
       setStatus(duoTurnStatus() || "Wacht op de beurt van de ander");
@@ -2135,89 +2412,104 @@
     }
     const guess = chars.join("");
 
-    // Names, abbreviations and Roman numerals: reject without consuming an attempt / turn
-    if (guessIsBanned(guess)) {
-      const msg =
-        (typeof window.bannedGuessMessage === "function" && window.bannedGuessMessage()) ||
-        "Namen, afkortingen en Romeinse cijfers zijn niet toegestaan";
-      setStatus(msg);
-      return;
-    }
-
-    const states = scoreGuess(guess, secret);
-    for (let c = 0; c < len; c++) {
-      paintCell(row, c, guess[c], states[c], false);
-      upgradeKey(guess[c], states[c]);
-    }
-    refreshKeyboardColors();
-
-    for (let c = 0; c < len; c++) {
-      if (states[c] === "correct") knownLetters[c] = guess[c];
-    }
-
-    const won =
-      secret.length === len &&
-      states.length === len &&
-      states.length > 0 &&
-      states.every((s) => s === "correct");
-
-    const nextTurn = otherDuoRole();
-    const turnEndsAt = Date.now() + duoTurnSec() * 1000;
-    if (mode === "duo" && duo) {
-      const payload = {
-        type: "guess",
-        guess,
-        states,
-        row,
-        knownLetters: knownLetters.map((ch) => (ch ? String(ch) : null)),
-        player: myDuoRole(),
-        round,
-        wordLen: secret.length,
-        nextTurn,
-        endsAt: turnEndsAt,
-        turnSec: duoTurnSec(),
-      };
-      lastSentGuess = payload;
-      lastGuessResendAt = 0;
-      duo.send(payload);
-    }
-
-    if (won) {
-      clearTurnSyncTimer();
-      clearDuoTurnTimer();
-      onWin();
-      if (mode === "duo" && duo) {
-        duo.send({ type: "result", won: true, winner: myDuoRole(), secret });
+    submitInFlight = true;
+    try {
+      // Names, abbreviations and Roman numerals: reject without consuming an attempt / turn
+      if (guessIsBanned(guess)) {
+        const msg =
+          (typeof window.bannedGuessMessage === "function" &&
+            window.bannedGuessMessage()) ||
+          "Namen, afkortingen en Romeinse cijfers zijn niet toegestaan";
+        setStatus(msg);
+        return;
       }
-      return;
-    }
 
-    if (row >= maxTries - 1) {
-      clearTurnSyncTimer();
-      clearDuoTurnTimer();
-      onLose({ reason: "exhausted", secretWord: secret });
-      if (mode === "duo" && duo) {
-        duo.send({ type: "result", won: false, secret });
+      const states = scoreGuess(guess, secret);
+      for (let c = 0; c < len; c++) {
+        paintCell(row, c, guess[c], states[c], false);
+        upgradeKey(guess[c], states[c]);
       }
-      return;
-    }
+      refreshKeyboardColors();
 
-    row++;
-    seedRowFromKnown();
-    if (mode === "duo") {
-      // Wrong answer → other player + full timer reset.
-      // turn-clock broadcast includes lastGuess + knownLetters so the peer
-      // still gets green letters even if the guess packet was dropped.
-      passDuoTurn(nextTurn, { reason: "wrong-guess", endsAt: turnEndsAt });
-      setStatus(duoTurnStatus());
-      sendTurnSync();
-    } else {
-      updateHud();
-      setStatus("");
+      for (let c = 0; c < len; c++) {
+        if (states[c] === "correct") knownLetters[c] = guess[c];
+      }
+
+      const won =
+        secret.length === len &&
+        states.length === len &&
+        states.length > 0 &&
+        states.every((s) => s === "correct");
+
+      const nextTurn = otherDuoRole();
+      const turnEndsAt = Date.now() + duoTurnSec() * 1000;
+      if (mode === "duo" && duo) {
+        const payload = {
+          type: "guess",
+          guess,
+          states,
+          row,
+          knownLetters: knownLetters.map((ch) => (ch ? String(ch) : null)),
+          player: myDuoRole(),
+          round,
+          wordLen: secret.length,
+          nextTurn,
+          endsAt: turnEndsAt,
+          turnSec: duoTurnSec(),
+        };
+        lastSentGuess = payload;
+        lastGuessResendAt = 0;
+        duo.send(payload);
+      }
+
+      if (won) {
+        clearTurnSyncTimer();
+        clearDuoTurnTimer();
+        onWin();
+        if (mode === "duo" && duo) {
+          duo.send({ type: "result", won: true, winner: myDuoRole(), secret });
+        }
+        return;
+      }
+
+      if (row >= maxTries - 1) {
+        clearTurnSyncTimer();
+        clearDuoTurnTimer();
+        onLose({ reason: "exhausted", secretWord: secret });
+        if (mode === "duo" && duo) {
+          duo.send({ type: "result", won: false, secret });
+        }
+        return;
+      }
+
+      row++;
+      seedRowFromKnown();
+      if (mode === "duo") {
+        // Wrong answer → other player + full timer reset.
+        // turn-clock broadcast includes lastGuess + knownLetters so the peer
+        // still gets green letters even if the guess packet was dropped.
+        passDuoTurn(nextTurn, { reason: "wrong-guess", endsAt: turnEndsAt });
+        setStatus(duoTurnStatus());
+        sendTurnSync();
+      } else {
+        updateHud();
+        setStatus("");
+      }
+    } finally {
+      submitInFlight = false;
     }
   }
 
+  function rowIsComplete() {
+    return guessChars().every((ch) => !!ch);
+  }
+
   function handleKey(key) {
+    // Phantom Enter na auto-check eerst consumeren (ook als de ronde al klaar is).
+    if (key === "ENTER" && skipNextEnter) {
+      skipNextEnter = false;
+      return;
+    }
     if (finished) return;
     if (mode === "duo" && !isMyTurn()) {
       setStatus(duoTurnStatus() || "Wacht op de beurt van de ander");
@@ -2230,6 +2522,7 @@
       return;
     }
     if (key === "⌫" || key === "BACKSPACE") {
+      skipNextEnter = false;
       // Remove last typed letter in a non-known position (search left from col-1)
       let i = Math.min(col, len) - 1;
       if (i < 0) i = len - 1;
@@ -2245,6 +2538,7 @@
       return;
     }
     if (/^[A-Z]$/.test(key)) {
+      skipNextEnter = false;
       // Write into first empty non-known cell at/after col (wrap search)
       let start = col;
       if (start < 0 || start >= len) start = 0;
@@ -2259,6 +2553,11 @@
           col = next < len ? next : len;
           syncCurrentRow();
           setStatus("");
+          // Zodra alle letters vol zijn: automatisch controleren (alsof Enter).
+          if (rowIsComplete()) {
+            skipNextEnter = true;
+            submitGuess();
+          }
           return;
         }
       }
@@ -2291,6 +2590,7 @@
 
   function goHome() {
     hideResult();
+    closeAddWordOverlay();
     clearTurnSyncTimer();
     clearStartRequestTimer();
     clearRoundRequestTimer();
@@ -2885,6 +3185,36 @@
     toggleWordlistEditMode();
   });
 
+  els.btnAddWord?.addEventListener("click", () => {
+    openAddWordOverlay();
+  });
+
+  els.btnAddWordSave?.addEventListener("click", () => {
+    saveAddWordFromUi().catch(() =>
+      setAddWordStatus("Opslaan mislukt. Probeer opnieuw.", true)
+    );
+  });
+
+  els.btnAddWordBack?.addEventListener("click", () => {
+    closeAddWordOverlay();
+  });
+
+  els.addWordPass?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      saveAddWordFromUi().catch(() =>
+        setAddWordStatus("Opslaan mislukt. Probeer opnieuw.", true)
+      );
+    }
+  });
+
+  els.addWordInput?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      els.addWordPass?.focus();
+    }
+  });
+
   els.wordlistGrid?.addEventListener("click", (e) => {
     const t = e.target;
     if (!(t instanceof HTMLElement)) return;
@@ -3038,6 +3368,7 @@
   syncWordlistButton();
   showScreen("start");
   refreshTop10({ silent: true }).catch(() => {});
+  refreshSharedWords({ silent: true }).catch(() => {});
 
   // Auto-login laatste speler, anders registratie vragen
   const bootStore = loadPlayersStore();
@@ -3059,7 +3390,26 @@
   window.__woordTest = {
     refreshTop10,
     submitTopScore,
-    getRoundElapsedMs,
+    refreshSharedWords,
+    addSharedWord,
+    wordList,
+    sharedWordList,
+    allKnownWordsForLen,
+    normalizeWord,
+    submitGuess,
+    handleKey,
+    rowIsComplete,
+    getBoardState: () => ({
+      row,
+      col,
+      currentGuess,
+      secret,
+      finished,
+      locked,
+      mode,
+      skipNextEnter,
+      submitInFlight,
+    }),
     openTop10,
     submitAuth,
     loadPlayersStore,
