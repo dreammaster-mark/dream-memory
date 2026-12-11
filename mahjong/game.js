@@ -10,6 +10,20 @@
   const GAME_ID = "mahjong";
   const GAME_NAME = "Mahjong";
   const MAX_SHUFFLES = 3;
+  const TILE_W = 42;
+  const TILE_H = 54;
+  const TILE_GAP_X = 2;
+  const TILE_GAP_Y = 2;
+  const TILE_LIFT = 10;
+  const TILE_Z_X = 6;
+  const BOARD_PAD = 14;
+  const SHADOW_X = 10;
+  const SHADOW_Y = 14;
+  const SELECT_LIFT = 8;
+  const MIN_TILE_PX = 28;
+  const ZOOM_STEP = 1.18;
+  const SCROLL_PAD = 12;
+  const TAP_MOVE_MAX = 12;
 
   const REMOTE_BIN_URL = "https://jsonstorage.com/gcX94D9EIV5CG2";
   const REMOTE_BIN_KEY = "-ZSAnIGvoH0AbyFzNtDBphURoWn_U_hr";
@@ -53,6 +67,17 @@
   let undoStack = [];
   let hintPair = null;
   let animating = false;
+  /** Absolute board scale (1 = logical tile pixels). */
+  let boardScale = 1;
+  let boardLogicalW = 1;
+  let boardLogicalH = 1;
+  let lastBaseFit = 1;
+  let suppressTileTapUntil = 0;
+  /** @type {{ id: number, x: number, y: number, index: number } | null} */
+  let tilePointer = null;
+  /** @type {{ scale: number, dist: number } | null} */
+  let pinchState = null;
+  let boardUiBound = false;
 
   /** @type {Record<string, Array<{name:string,timeMs:number,hints:number,undos:number,at?:string}>>} */
   let topByLayout = emptyBoards();
@@ -980,24 +1005,44 @@
     }
   }
 
+  function slotPixelRect(slot, bounds) {
+    const left =
+      (slot.x - bounds.minX) * (TILE_W + TILE_GAP_X) + slot.z * TILE_Z_X;
+    const top =
+      (slot.y - bounds.minY) * (TILE_H + TILE_GAP_Y) - slot.z * TILE_LIFT;
+    return { left, top, right: left + TILE_W, bottom: top + TILE_H };
+  }
+
+  function computeBoardMetrics(slots) {
+    const bounds = E().layoutBounds(slots);
+    let minL = Infinity;
+    let minT = Infinity;
+    let maxR = -Infinity;
+    let maxB = -Infinity;
+    for (const slot of slots) {
+      const r = slotPixelRect(slot, bounds);
+      if (r.left < minL) minL = r.left;
+      if (r.top < minT) minT = r.top;
+      if (r.right > maxR) maxR = r.right;
+      if (r.bottom > maxB) maxB = r.bottom;
+    }
+    const originX = BOARD_PAD - minL;
+    const originY = BOARD_PAD + SELECT_LIFT - minT;
+    const width = Math.ceil(originX + maxR + SHADOW_X + BOARD_PAD);
+    const height = Math.ceil(originY + maxB + SHADOW_Y + BOARD_PAD);
+    return { bounds, originX, originY, width, height };
+  }
+
   function renderBoard() {
     const board = $("board");
     if (!board || !layout) return;
     const slots = layout.slots;
-    const bounds = E().layoutBounds(slots);
-    const tileW = 42;
-    const tileH = 54;
-    const gapX = 2;
-    const gapY = 2;
-    const lift = 10;
-    const width = (bounds.maxX - bounds.minX + 1) * (tileW + gapX) + 24;
-    const height =
-      (bounds.maxY - bounds.minY + 1) * (tileH + gapY) +
-      bounds.maxZ * lift +
-      28;
+    const metrics = computeBoardMetrics(slots);
+    boardLogicalW = metrics.width;
+    boardLogicalH = metrics.height;
 
-    board.style.width = `${width}px`;
-    board.style.height = `${height}px`;
+    board.style.width = `${metrics.width}px`;
+    board.style.height = `${metrics.height}px`;
     board.innerHTML = "";
 
     const freeSet = new Set(E().listFreeIndices(slots, tiles));
@@ -1022,14 +1067,11 @@
       if (hintPair && (hintPair[0] === i || hintPair[1] === i)) {
         el.classList.add("is-hint");
       }
-      const left =
-        (slot.x - bounds.minX) * (tileW + gapX) + slot.z * 6 + 8;
-      const top =
-        (slot.y - bounds.minY) * (tileH + gapY) - slot.z * lift + 8;
-      el.style.left = `${left}px`;
-      el.style.top = `${top}px`;
-      el.style.width = `${tileW}px`;
-      el.style.height = `${tileH}px`;
+      const r = slotPixelRect(slot, metrics.bounds);
+      el.style.left = `${r.left + metrics.originX}px`;
+      el.style.top = `${r.top + metrics.originY}px`;
+      el.style.width = `${TILE_W}px`;
+      el.style.height = `${TILE_H}px`;
       el.style.zIndex = String(10 + slot.z * 20 + slot.y);
       el.setAttribute("aria-label", type ? type.label : "Tegel");
       el.innerHTML =
@@ -1037,11 +1079,11 @@
         `<span class="mj-glyph">${type ? type.symbol : "?"}</span>` +
         `<span class="mj-caption">${type ? shortCaption(type) : ""}</span>` +
         `</span>`;
-      el.addEventListener("click", () => onTileClick(i));
+      bindTilePointer(el, i);
       board.appendChild(el);
     }
 
-    fitBoard();
+    fitBoard("layout");
   }
 
   function shortCaption(type) {
@@ -1053,16 +1095,256 @@
     return "";
   }
 
-  function fitBoard() {
+  function syncAppHeight() {
+    const vv = window.visualViewport;
+    const h = Math.round(vv?.height || window.innerHeight || 0);
+    if (h > 0) {
+      document.documentElement.style.setProperty("--app-height", `${h}px`);
+    }
+  }
+
+  function measureBoardViewport() {
     const wrap = $("board-wrap");
+    if (!wrap) return { ww: 1, wh: 1 };
+    const ww = Math.max(1, wrap.clientWidth);
+    const wh = Math.max(1, wrap.clientHeight);
+    return { ww, wh };
+  }
+
+  function computeBaseFit() {
+    const { ww, wh } = measureBoardViewport();
+    const bw = Math.max(1, boardLogicalW);
+    const bh = Math.max(1, boardLogicalH);
+    const pad = SCROLL_PAD * 2;
+    return Math.min((ww - pad) / bw, (wh - pad) / bh);
+  }
+
+  function minTileScale() {
+    return MIN_TILE_PX / TILE_W;
+  }
+
+  function defaultBoardScale() {
+    return Math.max(computeBaseFit(), minTileScale());
+  }
+
+  function maxBoardScale() {
+    return Math.max(defaultBoardScale() * 3, 2.5);
+  }
+
+  function clampBoardScale(scale) {
+    const floor = Math.min(computeBaseFit(), minTileScale());
+    return Math.min(maxBoardScale(), Math.max(floor, scale));
+  }
+
+  /**
+   * @param {"layout"|"resize"|"fit"|"zoom"} mode
+   */
+  function fitBoard(mode = "resize") {
+    syncAppHeight();
     const board = $("board");
-    if (!wrap || !board) return;
-    const bw = board.offsetWidth || 1;
-    const bh = board.offsetHeight || 1;
-    const ww = wrap.clientWidth || bw;
-    const wh = wrap.clientHeight || bh;
-    const scale = Math.min(1, (ww - 8) / bw, (wh - 8) / bh);
-    board.style.transform = `scale(${scale})`;
+    const scaler = $("board-scaler");
+    const scroller = $("board-scroller");
+    if (!board || !scaler || !scroller || !layout) return;
+
+    const baseFit = computeBaseFit();
+    if (mode === "layout") {
+      boardScale = defaultBoardScale();
+    } else if (mode === "fit") {
+      boardScale = baseFit;
+    } else if (mode === "resize") {
+      const prev = lastBaseFit || baseFit;
+      if (prev > 0) {
+        boardScale = clampBoardScale(boardScale * (baseFit / prev));
+      } else {
+        boardScale = defaultBoardScale();
+      }
+    } else {
+      boardScale = clampBoardScale(boardScale);
+    }
+    lastBaseFit = baseFit;
+    applyBoardTransform();
+    if (mode === "layout" || mode === "fit") {
+      centerBoardScroll();
+    }
+  }
+
+  function applyBoardTransform() {
+    const board = $("board");
+    const scaler = $("board-scaler");
+    const scroller = $("board-scroller");
+    if (!board || !scaler) return;
+    const scaledW = boardLogicalW * boardScale;
+    const scaledH = boardLogicalH * boardScale;
+    const viewW = scroller?.clientWidth || scaledW;
+    const viewH = scroller?.clientHeight || scaledH;
+    const padX = Math.max(SCROLL_PAD, (viewW - scaledW) / 2);
+    const padY = Math.max(SCROLL_PAD, (viewH - scaledH) / 2);
+    scaler.style.width = `${Math.ceil(scaledW + padX * 2)}px`;
+    scaler.style.height = `${Math.ceil(scaledH + padY * 2)}px`;
+    board.style.left = `${padX}px`;
+    board.style.top = `${padY}px`;
+    board.style.transform = `scale(${boardScale})`;
+    board.style.transformOrigin = "0 0";
+  }
+
+  function centerBoardScroll() {
+    const scroller = $("board-scroller");
+    const scaler = $("board-scaler");
+    if (!scroller || !scaler) return;
+    const maxX = Math.max(0, scaler.offsetWidth - scroller.clientWidth);
+    const maxY = Math.max(0, scaler.offsetHeight - scroller.clientHeight);
+    scroller.scrollLeft = maxX / 2;
+    scroller.scrollTop = maxY / 2;
+  }
+
+  function zoomBy(factor, anchorClientX, anchorClientY) {
+    const scroller = $("board-scroller");
+    if (!scroller) return;
+    const prev = boardScale;
+    const next = clampBoardScale(prev * factor);
+    if (Math.abs(next - prev) < 0.0001) return;
+
+    const rect = scroller.getBoundingClientRect();
+    const ax =
+      anchorClientX == null ? rect.left + scroller.clientWidth / 2 : anchorClientX;
+    const ay =
+      anchorClientY == null ? rect.top + scroller.clientHeight / 2 : anchorClientY;
+    const contentX = scroller.scrollLeft + (ax - rect.left);
+    const contentY = scroller.scrollTop + (ay - rect.top);
+    const ratio = next / prev;
+    boardScale = next;
+    applyBoardTransform();
+    scroller.scrollLeft = contentX * ratio - (ax - rect.left);
+    scroller.scrollTop = contentY * ratio - (ay - rect.top);
+    suppressTileTapUntil = Date.now() + 280;
+  }
+
+  function bindTilePointer(el, index) {
+    el.addEventListener("pointerdown", (e) => {
+      if (e.pointerType === "mouse" && e.button !== 0) return;
+      tilePointer = {
+        id: e.pointerId,
+        x: e.clientX,
+        y: e.clientY,
+        index,
+      };
+    });
+    el.addEventListener("pointerup", (e) => {
+      if (!tilePointer || tilePointer.id !== e.pointerId) return;
+      const start = tilePointer;
+      tilePointer = null;
+      if (Date.now() < suppressTileTapUntil) return;
+      if (pinchState) return;
+      const dist = Math.hypot(e.clientX - start.x, e.clientY - start.y);
+      if (dist > TAP_MOVE_MAX) return;
+      onTileClick(start.index);
+    });
+    el.addEventListener("pointercancel", (e) => {
+      if (tilePointer && tilePointer.id === e.pointerId) tilePointer = null;
+    });
+    el.addEventListener("click", (e) => {
+      // Native click na pointer-pad: voorkom dubbele actie / ghost clicks.
+      e.preventDefault();
+    });
+  }
+
+  function touchDistance(touches) {
+    const a = touches[0];
+    const b = touches[1];
+    return Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+  }
+
+  function touchMidpoint(touches) {
+    return {
+      x: (touches[0].clientX + touches[1].clientX) / 2,
+      y: (touches[0].clientY + touches[1].clientY) / 2,
+    };
+  }
+
+  function bindBoardUi() {
+    if (boardUiBound) return;
+    boardUiBound = true;
+    const scroller = $("board-scroller");
+    if (scroller) {
+      scroller.addEventListener(
+        "scroll",
+        () => {
+          suppressTileTapUntil = Date.now() + 220;
+          tilePointer = null;
+        },
+        { passive: true }
+      );
+      scroller.addEventListener(
+        "touchstart",
+        (e) => {
+          if (e.touches.length === 2) {
+            pinchState = {
+              scale: boardScale,
+              dist: touchDistance(e.touches),
+            };
+            tilePointer = null;
+          }
+        },
+        { passive: true }
+      );
+      scroller.addEventListener(
+        "touchmove",
+        (e) => {
+          if (!pinchState || e.touches.length !== 2) return;
+          e.preventDefault();
+          const dist = touchDistance(e.touches);
+          if (pinchState.dist < 1) {
+            pinchState.dist = dist;
+            return;
+          }
+          const mid = touchMidpoint(e.touches);
+          const factor = dist / pinchState.dist;
+          const target = pinchState.scale * factor;
+          const prev = boardScale;
+          const next = clampBoardScale(target);
+          if (Math.abs(next - prev) < 0.0001) return;
+          const ratio = next / prev;
+          const rect = scroller.getBoundingClientRect();
+          const contentX = scroller.scrollLeft + (mid.x - rect.left);
+          const contentY = scroller.scrollTop + (mid.y - rect.top);
+          boardScale = next;
+          applyBoardTransform();
+          scroller.scrollLeft = contentX * ratio - (mid.x - rect.left);
+          scroller.scrollTop = contentY * ratio - (mid.y - rect.top);
+          suppressTileTapUntil = Date.now() + 280;
+        },
+        { passive: false }
+      );
+      const endPinch = () => {
+        pinchState = null;
+      };
+      scroller.addEventListener("touchend", endPinch, { passive: true });
+      scroller.addEventListener("touchcancel", endPinch, { passive: true });
+    }
+
+    $("btn-zoom-in")?.addEventListener("click", () => zoomBy(ZOOM_STEP));
+    $("btn-zoom-out")?.addEventListener("click", () => zoomBy(1 / ZOOM_STEP));
+    $("btn-zoom-fit")?.addEventListener("click", () => fitBoard("fit"));
+  }
+
+  function getBoardViewInfo() {
+    const scroller = $("board-scroller");
+    const wrap = $("board-wrap");
+    return {
+      boardScale,
+      boardLogicalW,
+      boardLogicalH,
+      baseFit: computeBaseFit(),
+      minTileScale: minTileScale(),
+      wrapW: wrap?.clientWidth || 0,
+      wrapH: wrap?.clientHeight || 0,
+      scrollW: scroller?.scrollWidth || 0,
+      scrollH: scroller?.scrollHeight || 0,
+      clientW: scroller?.clientWidth || 0,
+      clientH: scroller?.clientHeight || 0,
+      scrollLeft: scroller?.scrollLeft || 0,
+      scrollTop: scroller?.scrollTop || 0,
+    };
   }
 
   function onTileClick(index) {
@@ -1387,8 +1669,22 @@
     $("btn-win-top10")?.addEventListener("click", openTop10);
     $("btn-win-home")?.addEventListener("click", goHome);
 
-    window.addEventListener("resize", () => fitBoard());
-    window.addEventListener("orientationchange", () => setTimeout(fitBoard, 200));
+    bindBoardUi();
+    syncAppHeight();
+    const onViewportChange = () => {
+      syncAppHeight();
+      if (gameActive || (screens.play && !screens.play.hidden)) {
+        fitBoard("resize");
+      }
+    };
+    window.addEventListener("resize", onViewportChange);
+    window.addEventListener("orientationchange", () => {
+      setTimeout(onViewportChange, 200);
+    });
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener("resize", onViewportChange);
+      window.visualViewport.addEventListener("scroll", syncAppHeight);
+    }
     document.addEventListener("visibilitychange", () => {
       if (document.hidden && gameActive) {
         elapsedMs = currentElapsed();
@@ -1449,6 +1745,9 @@
         remaining: E().remainingTiles(tiles),
         free: layout ? E().listFreeIndices(layout.slots, tiles) : [],
         solutionPath,
+        boardScale,
+        boardLogicalW,
+        boardLogicalH,
       }),
       beginGame,
       playPair: (a, b) => {
@@ -1459,6 +1758,9 @@
       undo: doUndo,
       shuffle: doShuffle,
       submitScore,
+      fitBoard,
+      zoomBy,
+      getBoardViewInfo,
       E,
     };
   }
