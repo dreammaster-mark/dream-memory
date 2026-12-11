@@ -126,7 +126,7 @@
   let wordlistExcluded = new Set();
   /** Solo-ronde start (performance.now) voor top 10-tijd */
   let roundStartMs = 0;
-  /** @type {Record<string, Array<{name:string,timeMs:number,attempts:number,at?:string}>>} */
+  /** @type {Record<string, Array<{name:string,timeMs:number,attempts?:number,at?:string}>>} */
   let topByLen = emptyTopBoards();
   let top10LenKey = "5";
   let remoteOk = false;
@@ -817,10 +817,29 @@
   }
 
   function emptyTopBoards() {
-    /** @type {Record<string, Array<{name:string,timeMs:number,attempts:number,at?:string}>>} */
+    /** @type {Record<string, Array<{name:string,timeMs:number,attempts?:number,at?:string}>>} */
     const o = {};
     for (const n of WORD_LENS) o[String(n)] = [];
     return o;
+  }
+
+  /** Geldige beurten (1–12), anders null = oude score zonder veld. */
+  function normalizeAttempts(raw) {
+    if (raw == null || raw === "") return null;
+    const n = Math.floor(Number(raw));
+    if (!(n > 0) || n > 12) return null;
+    return n;
+  }
+
+  function formatAttempts(attempts) {
+    const n = normalizeAttempts(attempts);
+    return n == null ? "?" : String(n);
+  }
+
+  function sameTopEntry(a, b) {
+    if (!a || !b) return false;
+    if (a.name !== b.name || a.timeMs !== b.timeMs) return false;
+    return normalizeAttempts(a.attempts) === normalizeAttempts(b.attempts);
   }
 
   function emptySharedWords() {
@@ -839,12 +858,18 @@
   }
 
   function compareTopEntries(a, b) {
-    if (a.timeMs !== b.timeMs) return a.timeMs - b.timeMs;
-    const aa = Number(a.attempts) || 0;
-    const ba = Number(b.attempts) || 0;
-    if (aa !== ba) return aa - ba;
-    const atA = a.at ? Date.parse(a.at) : Number.POSITIVE_INFINITY;
-    const atB = b.at ? Date.parse(b.at) : Number.POSITIVE_INFINITY;
+    const aa = normalizeAttempts(a && a.attempts);
+    const ba = normalizeAttempts(b && b.attempts);
+    const aKnown = aa != null;
+    const bKnown = ba != null;
+    // Ontbrekende beurten: achteraan (na alle scores mét beurten).
+    if (aKnown !== bKnown) return aKnown ? -1 : 1;
+    if (aKnown && ba != null && aa !== ba) return aa - ba;
+    const ta = Number(a && a.timeMs) || 0;
+    const tb = Number(b && b.timeMs) || 0;
+    if (ta !== tb) return ta - tb;
+    const atA = a && a.at ? Date.parse(a.at) : Number.POSITIVE_INFINITY;
+    const atB = b && b.at ? Date.parse(b.at) : Number.POSITIVE_INFINITY;
     return atA - atB;
   }
 
@@ -855,14 +880,16 @@
     const len = lenNum;
     const name = normalizeName(raw.name);
     const timeMs = Math.round(Number(raw.timeMs));
-    const attempts = Math.floor(Number(raw.attempts));
+    const attempts = normalizeAttempts(raw.attempts);
     if (!name) return null;
     if (!(timeMs > 0)) return null;
     if (timeMs < minPlausibleTimeMs(len)) return null;
     if (timeMs > maxPlausibleTimeMs()) return null;
-    if (!(attempts > 0) || attempts > 12) return null;
-    const at = typeof raw.at === "string" ? raw.at : undefined;
-    return at ? { name, timeMs, attempts, at } : { name, timeMs, attempts };
+    /** @type {{name:string,timeMs:number,attempts?:number,at?:string}} */
+    const entry = { name, timeMs };
+    if (attempts != null) entry.attempts = attempts;
+    if (typeof raw.at === "string") entry.at = raw.at;
+    return entry;
   }
 
   function sanitizeTopBoards(data) {
@@ -1006,10 +1033,11 @@
     saveLocalTop(mergedLocal);
     topByLen = mergedLocal;
 
-    let rank =
-      mergedLocal[key].findIndex(
-        (e) => e.name === entry.name && e.timeMs === entry.timeMs
-      ) + 1;
+    const rankOf = (boards) => {
+      const idx = (boards[key] || []).findIndex((e) => sameTopEntry(e, entry));
+      return idx >= 0 ? idx + 1 : null;
+    };
+    let rank = rankOf(mergedLocal);
     const rankEl = document.getElementById("result-rank");
 
     try {
@@ -1024,10 +1052,7 @@
         saveLocalTop(topByLen);
         remoteOk = true;
         setLeaderboardStatus("Top 10 online (gedeeld).");
-        rank =
-          topByLen[key].findIndex(
-            (e) => e.name === entry.name && e.timeMs === entry.timeMs
-          ) + 1;
+        rank = rankOf(topByLen);
         break;
       }
     } catch {
@@ -1061,16 +1086,29 @@
     const rows = topByLen[key] || [];
     if (lead) {
       lead.textContent =
-        `Top 10 voor ${key} letters — tijd tot het woord geraden is (solo). Laagste tijd wint.`;
+        `Top 10 voor ${key} letters — eerst minste beurten, bij gelijk aantal de kortste tijd (solo en duo).`;
     }
     list.innerHTML = "";
+    if (rows.length) {
+      const head = document.createElement("li");
+      head.className = "top10-head";
+      head.setAttribute("aria-hidden", "true");
+      head.innerHTML =
+        `<span class="top10-rank"></span>` +
+        `<span class="top10-name">Naam</span>` +
+        `<span class="top10-attempts">Beurten</span>` +
+        `<span class="top10-score">Tijd</span>`;
+      list.appendChild(head);
+    }
     rows.forEach((e, i) => {
       const li = document.createElement("li");
       li.innerHTML =
         `<span class="top10-rank">${i + 1}.</span>` +
         `<span class="top10-name"></span>` +
+        `<span class="top10-attempts"></span>` +
         `<span class="top10-score"></span>`;
       li.querySelector(".top10-name").textContent = e.name;
+      li.querySelector(".top10-attempts").textContent = formatAttempts(e.attempts);
       li.querySelector(".top10-score").textContent = formatPlayTime(e.timeMs);
       list.appendChild(li);
     });
@@ -2269,7 +2307,7 @@
       "";
     setResultWord(answer);
     const rankEl = document.getElementById("result-rank");
-    if (rankEl && !(won && mode === "solo")) {
+    if (rankEl && !won) {
       rankEl.hidden = true;
       rankEl.setAttribute("hidden", "");
       rankEl.textContent = "";
@@ -2321,30 +2359,30 @@
     const len = secret.length;
     const pts = pointsForWin(len, attemptsUsed);
     const elapsedMs = getRoundElapsedMs();
+    top10LenKey = String(len);
+    if (currentPlayer) {
+      submitTopScore(len, currentPlayer, elapsedMs, attemptsUsed).catch(() => {});
+    }
     if (mode === "solo") {
       addScore(pts);
       if (lengthMode === "auto") {
         progressiveLen = Math.min(MAX_LEN, progressiveLen + 1);
       }
       saveProgress();
-      top10LenKey = String(len);
-      if (currentPlayer) {
-        submitTopScore(len, currentPlayer, elapsedMs, attemptsUsed).catch(() => {});
-      }
-    }
-    if (mode === "duo") {
-      finishDuoRound({ winnerRole: myDuoRole() });
-      showResult(true, pts, {
-        title: "Gewonnen!",
-        detail: `Je raadde het woord.${duoResultHint()}`,
-        word: secret,
-      });
-    } else {
       showResult(true, pts, {
         title: "Gewonnen!",
         detail: `Opgelost in ${formatPlayTime(elapsedMs)} (${attemptsUsed} ${
           attemptsUsed === 1 ? "poging" : "pogingen"
-        }). +${pts} punten. Tijd = vanaf start tot correct geraden.`,
+        }). +${pts} punten. Top 10: eerst beurten, dan tijd.`,
+        word: secret,
+      });
+    } else if (mode === "duo") {
+      finishDuoRound({ winnerRole: myDuoRole() });
+      showResult(true, pts, {
+        title: "Gewonnen!",
+        detail: `Je raadde het in ${attemptsUsed} ${
+          attemptsUsed === 1 ? "beurt" : "beurten"
+        } (${formatPlayTime(elapsedMs)}).${duoResultHint()}`,
         word: secret,
       });
     }
@@ -3390,6 +3428,18 @@
   window.__woordTest = {
     refreshTop10,
     submitTopScore,
+    compareTopEntries,
+    sanitizeTopEntry,
+    sanitizeTopBoards,
+    mergeTopBoards,
+    normalizeAttempts,
+    formatAttempts,
+    applyTopBoardsForTest: (data) => {
+      topByLen = sanitizeTopBoards(data);
+      saveLocalTop(topByLen);
+      renderTop10List();
+      return topByLen;
+    },
     refreshSharedWords,
     addSharedWord,
     wordList,

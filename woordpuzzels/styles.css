@@ -468,12 +468,22 @@ body {
 
 .top10-list li {
   display: grid;
-  grid-template-columns: 2rem 1fr auto;
-  gap: 0.5rem;
+  grid-template-columns: 2rem minmax(0, 1fr) 4.2rem 3.6rem;
+  gap: 0.4rem;
   align-items: center;
   padding: 0.55rem 0.15rem;
   border-bottom: 1px solid rgba(126, 196, 239, 0.12);
   font-size: 0.98rem;
+}
+
+.top10-list li.top10-head {
+  border-bottom-color: rgba(126, 196, 239, 0.28);
+  font-size: 0.78rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+  padding-top: 0.2rem;
+  padding-bottom: 0.35rem;
 }
 
 .top10-rank {
@@ -489,10 +499,19 @@ body {
   white-space: nowrap;
 }
 
+.top10-attempts {
+  font-family: var(--font-display);
+  font-weight: 700;
+  color: var(--muted);
+  text-align: right;
+  white-space: nowrap;
+}
+
 .top10-score {
   font-family: var(--font-display);
   font-weight: 700;
   color: var(--muted);
+  text-align: right;
   white-space: nowrap;
 }
 
