@@ -7,7 +7,7 @@
    * 2026030: dual-relay (publish+listen op ALLE ntfy-servers) — geen gesplitste
    *          failover meer, wél redundantie als één relay 429 geeft.
    * 2026037: guest blijft pollen tot startwoord binnen is (niet stoppen bij welcome).
-   * 2026038: top 10 sorteert op beurten dan tijd (geen duo-protocolwijziging).
+   * 2026039: top 10 sorteert op beurten dan tijd (geen duo-protocolwijziging).
    *
    * HOU DIT ZO BIJ UPDATES:
    * 1) Zelfde browser/tabs: BroadcastChannel + localStorage (lokaal, geen ntfy).

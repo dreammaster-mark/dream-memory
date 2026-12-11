@@ -33,6 +33,9 @@
   const WORDS_BIN_URL = "https://jsonstorage.com/LbXnMXdebaUg7v";
   const WORDS_BIN_KEY = "_IbpRwylcUc4atDngrvf2AmKV4jkerYp";
   const KEEP_ALIVE_MS = 20 * 24 * 60 * 60 * 1000;
+  /** Globale top-10-wipe — verhoog bij volgende reset (zie memory/schuifspel). */
+  const RESET_EPOCH = 1;
+  const RESET_AT_MS = Date.parse("2026-12-11T10:45:26.669Z");
 
   const screens = {
     start: document.getElementById("screen-start"),
@@ -132,6 +135,7 @@
   let remoteOk = false;
   let remoteMessage = "";
   let remoteUpdatedAt = "";
+  let localResetEpoch = 0;
   /** @type {Record<string, string[]>} */
   let sharedWordsByLen = emptySharedWords();
   let sharedWordsUpdatedAt = "";
@@ -928,19 +932,53 @@
     return out;
   }
 
-  function loadLocalTop() {
+  function normalizeResetEpoch(value) {
+    const n = Math.floor(Number(value));
+    return Number.isFinite(n) && n > 0 ? n : 0;
+  }
+
+  function entryIsPostReset(entry) {
+    if (!entry || typeof entry.at !== "string") return false;
+    const t = Date.parse(entry.at);
+    return Number.isFinite(t) && t >= RESET_AT_MS;
+  }
+
+  function filterBoardsAfterReset(boards) {
+    const out = emptyTopBoards();
+    const src = boards && typeof boards === "object" ? boards : {};
+    for (const n of WORD_LENS) {
+      const key = String(n);
+      const list = Array.isArray(src[key]) ? src[key] : [];
+      out[key] = list.filter(entryIsPostReset).slice(0, 10);
+    }
+    return out;
+  }
+
+  function readLocalTopStore() {
     try {
       const raw = localStorage.getItem(LOCAL_TOP_KEY);
-      if (!raw) return emptyTopBoards();
-      return sanitizeTopBoards(JSON.parse(raw));
+      if (!raw) return { resetEpoch: 0, boards: emptyTopBoards() };
+      const parsed = JSON.parse(raw);
+      return {
+        resetEpoch: normalizeResetEpoch(parsed && parsed.resetEpoch),
+        boards: sanitizeTopBoards(parsed),
+      };
     } catch {
-      return emptyTopBoards();
+      return { resetEpoch: 0, boards: emptyTopBoards() };
     }
   }
 
-  function saveLocalTop(boards) {
+  function loadLocalTop() {
+    return readLocalTopStore().boards;
+  }
+
+  function saveLocalTop(boards, resetEpoch = localResetEpoch) {
+    localResetEpoch = normalizeResetEpoch(resetEpoch) || localResetEpoch || 0;
     try {
-      localStorage.setItem(LOCAL_TOP_KEY, JSON.stringify({ v: 1, boards }));
+      localStorage.setItem(
+        LOCAL_TOP_KEY,
+        JSON.stringify({ v: 1, resetEpoch: localResetEpoch, boards })
+      );
     } catch {
       /* ignore */
     }
@@ -963,13 +1001,23 @@
     if (!res.ok) throw new Error(`GET ${res.status}`);
     const json = await res.json();
     if (json && typeof json.updatedAt === "string") remoteUpdatedAt = json.updatedAt;
-    return { boards: sanitizeTopBoards(json), updatedAt: remoteUpdatedAt };
+    return {
+      boards: sanitizeTopBoards(json),
+      updatedAt: remoteUpdatedAt,
+      resetEpoch: normalizeResetEpoch(json && json.resetEpoch),
+    };
   }
 
-  async function putRemoteTop(boards) {
+  async function putRemoteTop(boards, resetEpoch) {
+    const epoch = Math.max(
+      RESET_EPOCH,
+      normalizeResetEpoch(resetEpoch),
+      localResetEpoch
+    );
     const body = JSON.stringify({
       v: 1,
       game: "woordpuzzels-top10",
+      resetEpoch: epoch,
       boards,
       updatedAt: new Date().toISOString(),
     });
@@ -984,21 +1032,37 @@
     });
     if (!res.ok) throw new Error(`PUT ${res.status}`);
     remoteUpdatedAt = JSON.parse(body).updatedAt;
+    localResetEpoch = epoch;
   }
 
   async function refreshTop10({ silent } = { silent: false }) {
-    const local = loadLocalTop();
+    const localStore = readLocalTopStore();
+    localResetEpoch = localStore.resetEpoch;
+    let local = localStore.boards;
     topByLen = local;
     try {
       const remote = await fetchRemoteTop();
-      topByLen = mergeTopBoards(remote.boards, local);
-      saveLocalTop(topByLen);
+      const remoteEpoch = remote.resetEpoch;
+      const targetEpoch = Math.max(RESET_EPOCH, remoteEpoch);
+      let remoteBoards = remote.boards;
+      let mustRestamp = remoteEpoch < RESET_EPOCH;
+      if (mustRestamp) {
+        remoteBoards = filterBoardsAfterReset(remoteBoards);
+      }
+      if (localResetEpoch < targetEpoch) {
+        local = emptyTopBoards();
+        topByLen = remoteBoards;
+        saveLocalTop(topByLen, targetEpoch);
+      } else {
+        topByLen = mergeTopBoards(remoteBoards, local);
+        saveLocalTop(topByLen, targetEpoch);
+      }
       const age = remote.updatedAt
         ? Date.now() - Date.parse(remote.updatedAt)
         : Number.POSITIVE_INFINITY;
-      if (!Number.isFinite(age) || age >= KEEP_ALIVE_MS) {
+      if (mustRestamp || !Number.isFinite(age) || age >= KEEP_ALIVE_MS) {
         try {
-          await putRemoteTop(topByLen);
+          await putRemoteTop(topByLen, targetEpoch);
         } catch {
           /* keepalive mag falen */
         }
@@ -1007,7 +1071,13 @@
       setLeaderboardStatus("Top 10 online (gedeeld).");
     } catch (err) {
       remoteOk = false;
-      topByLen = local;
+      if (localResetEpoch < RESET_EPOCH) {
+        local = emptyTopBoards();
+        topByLen = local;
+        saveLocalTop(local, RESET_EPOCH);
+      } else {
+        topByLen = local;
+      }
       setLeaderboardStatus(
         "Online top 10 niet bereikbaar — lokale top 10 als reserve."
       );
@@ -1025,12 +1095,18 @@
     );
     if (!entry) return { rank: null, saved: false };
 
-    const local = loadLocalTop();
+    const localStore = readLocalTopStore();
+    localResetEpoch = localStore.resetEpoch;
+    let local = localStore.boards;
+    if (localResetEpoch < RESET_EPOCH) {
+      local = emptyTopBoards();
+      localResetEpoch = RESET_EPOCH;
+    }
     const mergedLocal = mergeTopBoards(local, {
       ...emptyTopBoards(),
       [key]: [entry],
     });
-    saveLocalTop(mergedLocal);
+    saveLocalTop(mergedLocal, Math.max(RESET_EPOCH, localResetEpoch));
     topByLen = mergedLocal;
 
     const rankOf = (boards) => {
@@ -1043,13 +1119,19 @@
     try {
       for (let attempt = 0; attempt < 3; attempt++) {
         const remote = await fetchRemoteTop();
-        const next = mergeTopBoards(remote.boards, {
+        const remoteEpoch = remote.resetEpoch;
+        const targetEpoch = Math.max(RESET_EPOCH, remoteEpoch, localResetEpoch);
+        const remoteBoards =
+          remoteEpoch < RESET_EPOCH
+            ? filterBoardsAfterReset(remote.boards)
+            : remote.boards;
+        const next = mergeTopBoards(remoteBoards, {
           ...emptyTopBoards(),
           [key]: [entry],
         });
-        await putRemoteTop(next);
+        await putRemoteTop(next, targetEpoch);
         topByLen = mergeTopBoards(next, mergedLocal);
-        saveLocalTop(topByLen);
+        saveLocalTop(topByLen, targetEpoch);
         remoteOk = true;
         setLeaderboardStatus("Top 10 online (gedeeld).");
         rank = rankOf(topByLen);
@@ -3434,9 +3516,12 @@
     mergeTopBoards,
     normalizeAttempts,
     formatAttempts,
+    getResetEpoch: () => localResetEpoch,
+    getTopBoards: () => topByLen,
+    readLocalTopStore,
     applyTopBoardsForTest: (data) => {
       topByLen = sanitizeTopBoards(data);
-      saveLocalTop(topByLen);
+      saveLocalTop(topByLen, Math.max(RESET_EPOCH, localResetEpoch));
       renderTop10List();
       return topByLen;
     },
