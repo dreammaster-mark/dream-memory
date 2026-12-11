@@ -10,6 +10,7 @@
    * 2026039: top 10 sorteert op beurten dan tijd (geen duo-protocolwijziging).
    * 2026040: woordlijst-first validatie + auto-wis (geen duo-protocolwijziging).
    * 2026041: woorden wissen + top10 op winscherm (geen duo-protocolwijziging).
+   * 2026042: navigatie naar Yahtzee (geen duo-protocolwijziging).
    *
    * HOU DIT ZO BIJ UPDATES:
    * 1) Zelfde browser/tabs: BroadcastChannel + localStorage (lokaal, geen ntfy).

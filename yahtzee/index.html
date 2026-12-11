@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0a2744" />
+  <meta name="description" content="Yahtzee van DRE@M Solutions — dobbel solo of met twee via internet. Installeerbaar en offline speelbaar." />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Yahtzee" />
+  <title>Yahtzee — DRE@M Solutions</title>
+
+  <!-- Open Graph -->
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://dreammaster-mark.github.io/dream-memory/yahtzee/" />
+  <meta property="og:title" content="Yahtzee — DRE@M Solutions" />
+  <meta property="og:description" content="Klassiek Yahtzee: 5 dobbelstenen, 13 beurten, solo of met twee via internet. Gedeelde top 10. Van DRE@M Solutions." />
+  <meta property="og:image" content="https://dreammaster-mark.github.io/dream-memory/yahtzee/dream-solutions-logo.png" />
+  <meta property="og:image:alt" content="Logo DRE@M Solutions" />
+  <meta property="og:locale" content="nl_BE" />
+  <meta property="og:site_name" content="DRE@M Solutions" />
+
+  <!-- Twitter Card -->
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Yahtzee — DRE@M Solutions" />
+  <meta name="twitter:description" content="Klassiek Yahtzee: 5 dobbelstenen, 13 beurten, solo of met twee via internet." />
+  <meta name="twitter:image" content="https://dreammaster-mark.github.io/dream-memory/yahtzee/dream-solutions-logo.png" />
+
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="assets/apple-touch-icon.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;600;700;800&family=Sora:wght@400;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+  <link rel="icon" type="image/png" href="assets/icon-192.png" />
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js" defer></script>
+</head>
+<body>
+  <div class="bg-atmosphere" aria-hidden="true"></div>
+
+  <aside id="install-banner" class="install-banner" hidden>
+    <p class="install-title">Toevoegen aan startscherm</p>
+    <p id="install-hint" class="install-hint" hidden></p>
+    <div class="install-actions">
+      <button type="button" id="btn-install" class="btn btn-primary btn-compact" hidden>Installeren</button>
+      <button type="button" id="btn-install-dismiss" class="btn btn-ghost btn-compact">Later</button>
+    </div>
+  </aside>
+
+  <!-- AUTH -->
+  <div id="auth-overlay" class="auth-overlay" hidden>
+    <div class="auth-panel">
+      <h2 id="auth-title">Welkom</h2>
+      <p id="auth-lead" class="panel-text">Kies een naam (max. 10 tekens), een wachtwoord en je e-mailadres.</p>
+      <label class="field" id="auth-field-name">
+        <span>Naam</span>
+        <input id="auth-name" class="text-input" type="text" maxlength="10" autocomplete="username" />
+      </label>
+      <label class="field" id="auth-field-pass">
+        <span>Wachtwoord</span>
+        <input id="auth-pass" class="text-input" type="password" maxlength="64" autocomplete="current-password" />
+      </label>
+      <label class="field" id="auth-field-email" hidden>
+        <span>E-mailadres</span>
+        <input id="auth-email" class="text-input" type="email" maxlength="254" autocomplete="email" inputmode="email" />
+        <p class="field-note">Je e-mailadres gebruiken we alleen voor de aanmelding bij het spel en delen we met de beheerder.</p>
+      </label>
+      <label class="auth-honey" aria-hidden="true">
+        <span>Website</span>
+        <input id="auth-honey" type="text" name="_honey" tabindex="-1" autocomplete="off" />
+      </label>
+      <p id="auth-error" class="auth-error" hidden></p>
+      <div class="cta-row">
+        <button type="button" id="btn-auth-ok" class="btn btn-primary">Bevestigen</button>
+        <button type="button" id="btn-auth-cancel" class="btn btn-ghost" hidden>Annuleren</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- START -->
+  <section id="screen-start" class="screen screen-start active" aria-label="Startscherm">
+    <p id="player-badge-start" class="player-badge" hidden></p>
+    <div class="hero">
+      <img
+        class="hero-logo"
+        src="assets/dream-solutions-logo.png"
+        alt="DRE@M Solutions"
+        width="180"
+        height="186"
+      />
+      <h1 class="brand">DRE@M Solutions</h1>
+      <p class="tagline">Yahtzee</p>
+      <p class="hero-lead">Gooi 5 dobbelstenen, vul je scoreblad. Solo of met twee via internet. Hoogste totaal wint.</p>
+      <div id="start-update-card" class="start-update-card" hidden>
+        <p class="start-update-title">Update beschikbaar</p>
+        <p id="start-update-detail" class="start-update-detail"></p>
+        <button type="button" id="btn-start-update" class="btn btn-primary btn-compact">
+          Nu updaten
+        </button>
+      </div>
+      <p id="start-uptodate" class="start-uptodate" hidden>Spel up to date</p>
+      <div id="start-install-card" class="start-install-card" hidden>
+        <p class="start-install-title">Toevoegen aan startscherm</p>
+        <p id="start-install-hint" class="start-install-hint">
+          Installeer Yahtzee op je gsm, tablet of pc om offline te spelen.
+        </p>
+        <button type="button" id="btn-start-install" class="btn btn-primary btn-compact">
+          Installeren
+        </button>
+      </div>
+      <p id="leaderboard-status" class="leaderboard-status" aria-live="polite"></p>
+      <div class="cta-row">
+        <button type="button" id="btn-solo" class="btn btn-primary">Alleen spelen</button>
+        <button type="button" id="btn-hotseat" class="btn btn-ghost">Met twee (toestel)</button>
+        <button type="button" id="btn-duo" class="btn btn-ghost">Met twee (internet)</button>
+        <button type="button" id="btn-top10" class="btn btn-ghost">Top 10</button>
+        <button type="button" id="btn-settings" class="btn btn-ghost">Instellingen</button>
+        <button type="button" id="btn-other-games" class="btn btn-ghost">Andere spellen</button>
+        <button type="button" id="btn-stop-start" class="btn btn-ghost">Stoppen</button>
+      </div>
+      <div class="start-footer">
+        <button type="button" id="btn-switch-player" class="btn btn-ghost btn-compact">
+          Andere speler
+        </button>
+      </div>
+    </div>
+  </section>
+
+  <!-- OTHER GAMES -->
+  <div id="other-games-overlay" class="auth-overlay" hidden>
+    <div class="auth-panel">
+      <h2>Andere spellen</h2>
+      <p class="panel-text">Meer van DRE@M Solutions op dezelfde site.</p>
+      <div class="cta-row other-games-links">
+        <a class="btn btn-primary" href="../">Memory</a>
+        <a class="btn btn-ghost" href="../woordpuzzels/">Woordpuzzels</a>
+        <a class="btn btn-ghost" href="../schuifspel/">Schuifspel</a>
+      </div>
+      <div class="cta-row" style="margin-top:1rem">
+        <button type="button" id="btn-other-games-close" class="btn btn-ghost">Terug</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- TOP 10 -->
+  <div id="top10-overlay" class="auth-overlay" hidden>
+    <div class="auth-panel top10-panel">
+      <h2>Top 10</h2>
+      <p id="top10-lead" class="panel-text">Hoogste totaalscore eerst. Solo-scores, gedeeld voor alle spelers.</p>
+      <p id="top10-sync" class="field-note" aria-live="polite"></p>
+      <ol id="top10-list" class="top10-list" aria-label="Top 10"></ol>
+      <p id="top10-empty" class="panel-text" hidden>Nog geen scores.</p>
+      <div class="cta-row">
+        <button type="button" id="btn-top10-refresh" class="btn btn-ghost btn-compact">Vernieuwen</button>
+        <button type="button" id="btn-top10-close" class="btn btn-primary">Terug</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- DUO LOBBY -->
+  <section id="screen-duo" class="screen" aria-label="Met twee via internet" hidden>
+    <div class="panel">
+      <h2>Met twee (internet)</h2>
+      <p class="panel-text">
+        Maak een kamer, deel de 6-lettercode. Om de beurt gooien en scoren — zelfde dobbelstenen en scoreblad op beide schermen.
+      </p>
+      <p class="field-note">Beide toestellen: <strong>Nu updaten</strong> tot <strong id="duo-version-hint">2026.0001</strong>. Host-scherm open laten.</p>
+      <div class="cta-row">
+        <button type="button" id="btn-host" class="btn btn-primary">Kamer maken</button>
+        <button type="button" id="btn-join-show" class="btn btn-ghost">Joinen</button>
+      </div>
+      <div id="duo-host-box" class="duo-box" hidden>
+        <p class="field-note">Deel deze code met je tegenstander:</p>
+        <p id="duo-room-code" class="room-code" aria-live="polite">······</p>
+        <p id="duo-host-status" class="field-note">Laat dit scherm open tot de ander verbonden is.</p>
+        <button type="button" id="btn-copy-code" class="btn btn-ghost btn-compact" hidden>Code kopiëren</button>
+      </div>
+      <div id="duo-join-box" class="duo-box" hidden>
+        <label class="field">
+          <span>Kamercode (6 letters)</span>
+          <input id="duo-join-code" class="text-input" type="text" maxlength="6" autocomplete="off" spellcheck="false" placeholder="bijv. A3K9P2" />
+        </label>
+        <p id="duo-join-error" class="auth-error" hidden></p>
+        <button type="button" id="btn-join" class="btn btn-primary">Verbinden</button>
+      </div>
+      <div class="cta-row" style="margin-top:1rem">
+        <button type="button" id="btn-duo-back" class="btn btn-ghost">Terug</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- SETTINGS -->
+  <section id="screen-settings" class="screen" aria-label="Instellingen" hidden>
+    <div class="panel">
+      <h2>Instellingen</h2>
+      <div class="field">
+        <span>App-versie</span>
+        <p id="app-version-label" class="version-label">Versie 2026.0001</p>
+        <button type="button" id="btn-check-update" class="btn btn-ghost btn-compact">
+          Controleren op update
+        </button>
+        <p id="update-status" class="field-note" aria-live="polite"></p>
+      </div>
+      <div class="cta-row">
+        <button type="button" id="btn-settings-back" class="btn btn-ghost">Terug</button>
+        <button type="button" id="btn-stop-settings" class="btn btn-ghost">Stoppen</button>
+      </div>
+    </div>
+  </section>
+
+  <div id="stop-overlay" class="stop-overlay" hidden>
+    <div class="stop-panel">
+      <h2>Spel stoppen</h2>
+      <p id="stop-message" class="panel-text">
+        Sluit dit venster of deze tab om Yahtzee volledig te verlaten.
+      </p>
+      <div class="cta-row">
+        <button type="button" id="btn-stop-close" class="btn btn-primary">Venster sluiten</button>
+        <button type="button" id="btn-stop-dismiss" class="btn btn-ghost">Terug</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- PLAY -->
+  <section id="screen-play" class="screen screen-play" aria-label="Speelscherm" hidden>
+    <header class="hud">
+      <div class="hud-brand">
+        <img src="assets/dream-solutions-logo.png" alt="" width="36" height="37" />
+        <span>DRE@M</span>
+        <span id="player-badge-play" class="player-badge-inline" hidden></span>
+      </div>
+      <div class="hud-stats">
+        <div class="stat" title="Beurt">
+          <span class="stat-label">Beurt</span>
+          <span id="hud-turn" class="stat-value">1/13</span>
+        </div>
+        <div class="stat" title="Worpen">
+          <span class="stat-label">Worpen</span>
+          <span id="hud-rolls" class="stat-value">3</span>
+        </div>
+      </div>
+    </header>
+
+    <p id="duo-link-hud" class="duo-link-hud" hidden aria-live="polite"></p>
+    <p id="active-player-label" class="active-player-label" aria-live="polite"></p>
+
+    <div class="dice-tray" aria-label="Dobbelsteenbak">
+      <div id="dice-row" class="dice-row" role="group" aria-label="Dobbelstenen"></div>
+      <p id="dice-hint" class="dice-hint">Tik op een steen om vast te houden. Max. 3 worpen.</p>
+      <div class="dice-actions">
+        <button type="button" id="btn-roll" class="btn btn-primary">Gooi</button>
+        <button type="button" id="btn-duo-resync" class="btn btn-ghost btn-compact" hidden>Opnieuw synchroniseren</button>
+      </div>
+    </div>
+
+    <div id="scorecard" class="scorecard" aria-label="Scoreblad"></div>
+
+    <div class="play-actions">
+      <button type="button" id="btn-play-home" class="btn btn-ghost btn-compact">Menu</button>
+      <button type="button" id="btn-duo-leave" class="btn btn-ghost btn-compact" hidden>Kamer verlaten</button>
+    </div>
+  </section>
+
+  <!-- WIN -->
+  <section id="screen-win" class="screen overlay-screen" aria-label="Einde" hidden>
+    <div class="panel panel-celebrate">
+      <p class="eyebrow">Einde van het spel</p>
+      <h2 id="win-title">Klaar!</h2>
+      <p id="win-detail" class="panel-text"></p>
+      <p id="win-rank" class="panel-text" hidden></p>
+      <div class="cta-row">
+        <button type="button" id="btn-win-again" class="btn btn-primary">Nog een keer</button>
+        <button type="button" id="btn-win-top10" class="btn btn-ghost">Top 10</button>
+        <button type="button" id="btn-win-home" class="btn btn-ghost">Menu</button>
+      </div>
+    </div>
+  </section>
+
+  <script src="player-auth.js"></script>
+  <script src="scores.js"></script>
+  <script src="multiplayer.js"></script>
+  <script src="game.js"></script>
+  <script src="pwa.js"></script>
+</body>
+</html>
