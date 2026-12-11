@@ -1,5 +1,5 @@
 /* DRE@M Mahjong service worker — app shell + assets offline */
-const CACHE_VERSION = "mahjong-v1-2026.0002";
+const CACHE_VERSION = "mahjong-v1-2026.0003";
 const SHELL = [
   "./",
   "./index.html",

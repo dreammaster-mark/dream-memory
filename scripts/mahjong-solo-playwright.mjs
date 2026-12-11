@@ -90,7 +90,7 @@ async function main() {
     const r = await fetch("./version.json", { cache: "no-store" });
     return (await r.json()).version;
   });
-  assert.equal(ver, "2026.0002");
+  assert.equal(ver, "2026.0003");
 
   await page.evaluate(() => {
     window.__mahjongTest.beginGame({ reuseSeed: true });
@@ -195,9 +195,9 @@ async function main() {
   st = await page.evaluate(() => window.__mahjongTest.getState());
   assert.ok(st.shufflesLeft < 3);
 
-  // Simuleer top-10 score-invoer voor turtle (winst-pad)
+  // Simuleer top-10 score-invoer voor schildpad (winst-pad)
   const submitted = await page.evaluate(async () => {
-    return window.__mahjongTest.submitScore("turtle", "MjSolo", 125000, 1, 0);
+    return window.__mahjongTest.submitScore("schildpad", "MjSolo", 125000, 1, 0);
   });
   assert.equal(submitted.saved, true);
   await page.click("#btn-play-home");
@@ -205,7 +205,7 @@ async function main() {
   await page.click("#btn-top10");
   await page.waitForSelector("#top10-overlay:not([hidden])");
   // Kies schildpad-chip
-  await page.locator('#top10-layout-chips [data-layout="turtle"]').click();
+  await page.locator('#top10-layout-chips [data-layout="schildpad"]').click();
   await sleep(200);
   const listText = await page.locator("#top10-list").textContent();
   assert.ok(/MjSolo/.test(listText || ""), `top10 bevat MjSolo: ${listText}`);

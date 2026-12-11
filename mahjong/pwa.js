@@ -6,7 +6,7 @@
   const PENDING_UPDATE_KEY = "mahjong-pending-update";
   const UPDATE_RETRY_KEY = "mahjong-update-retry";
   /** Versie van déze geladen build — bump bij elke feature-release */
-  const EMBEDDED_VERSION = "2026.0002";
+  const EMBEDDED_VERSION = "2026.0003";
   const UP_TO_DATE_MSG = "Spel up to date";
   const JUST_INSTALLED_MSG = "Laatste versie geïnstalleerd";
 

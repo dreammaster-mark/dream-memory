@@ -9,18 +9,23 @@
   /** @typedef {{ x: number, y: number, z: number }} Slot */
   /** @typedef {{ slotIndex: number, typeId: string, removed: boolean }} BoardTile */
 
-  const LAYOUT_IDS = ["turtle", "pyramid", "dragon", "cross", "oefening"];
+  /** Nieuwe ids (2026.0003): oude turtle/pyramid/dragon/cross blijven in top10-bins maar niet in menu. */
+  const LAYOUT_IDS = ["schildpad", "piramide", "draak", "kruis", "oefening"];
 
   const LAYOUT_LABELS_NL = {
-    turtle: "Schildpad",
-    pyramid: "Piramide",
-    dragon: "Draak",
-    cross: "Kruis",
+    schildpad: "Schildpad",
+    piramide: "Piramide",
+    draak: "Draak",
+    kruis: "Kruis",
     oefening: "Oefening",
   };
 
   /** Standaard speelbare indelingen (oefening is voor tests / ?layout=oefening). */
-  const MENU_LAYOUTS = ["turtle", "pyramid", "dragon", "cross"];
+  const MENU_LAYOUTS = ["schildpad", "piramide", "draak", "kruis"];
+
+  /** Max grondvlak (x×y) en max laag-index (z=0..4 → 5 lagen). */
+  const MAX_FOOTPRINT = 10;
+  const MAX_LAYER_Z = 4;
 
   const SUIT_COLORS = {
     bamboo: "#1b7a3d",
@@ -159,7 +164,7 @@
     return pairs;
   }
 
-  /* ——— layouts (x,y integer grid; z = laag) ——— */
+  /* ——— layouts (x,y integer grid; z = laag; grondvlak ≤10×10; z≤4) ——— */
 
   function rangeSlots(x0, x1, y0, y1, z) {
     /** @type {Slot[]} */
@@ -170,78 +175,75 @@
     return s;
   }
 
-  /** Klassieke schildpad: 88 + 36 + 16 + 4 = 144. */
-  function layoutTurtle() {
+  /**
+   * Schildpad binnen 10×10: 88 + 36 + 16 + 4 = 144, 4 lagen (z0–z3).
+   */
+  function layoutSchildpad() {
     /** @type {Slot[]} */
     const slots = [];
     const row = (y, x0, x1) => {
       for (let x = x0; x <= x1; x++) slots.push({ x, y, z: 0 });
     };
-    row(0, 1, 12);
-    row(1, 3, 10);
-    row(2, 2, 11);
-    row(3, 1, 12);
-    row(4, 1, 12);
-    row(5, 2, 11);
-    row(6, 3, 10);
-    row(7, 1, 12);
-    // Vleugels
-    slots.push({ x: 0, y: 3, z: 0 }, { x: 0, y: 4, z: 0 });
-    slots.push({ x: 13, y: 3, z: 0 }, { x: 13, y: 4, z: 0 });
-    slots.push(...rangeSlots(4, 9, 1, 6, 1));
-    slots.push(...rangeSlots(5, 8, 2, 5, 2));
-    slots.push(...rangeSlots(6, 7, 3, 4, 3));
+    row(0, 2, 7); // 6
+    row(1, 1, 8); // 8
+    for (let y = 2; y <= 7; y++) row(y, 0, 9); // 60
+    row(8, 1, 8); // 8
+    row(9, 2, 7); // 6 → 88
+    slots.push(...rangeSlots(2, 7, 2, 7, 1)); // 36 → 124
+    slots.push(...rangeSlots(3, 6, 3, 6, 2)); // 16 → 140
+    slots.push(...rangeSlots(4, 5, 4, 5, 3)); // 4 → 144
     return slots;
   }
 
-  /** Piramide: 12×8 basis + verdiepingen = 144. */
-  function layoutPyramid() {
+  /**
+   * Piramide: 5 lagen (z0–z4), 80+36+16+8+4 = 144, grond 10×8.
+   */
+  function layoutPiramide() {
     /** @type {Slot[]} */
     const slots = [];
-    slots.push(...rangeSlots(0, 11, 0, 7, 0)); // 96
-    slots.push(...rangeSlots(2, 9, 2, 5, 1)); // 32
-    slots.push(...rangeSlots(4, 7, 3, 4, 2)); // 8
-    slots.push(...rangeSlots(4, 7, 3, 3, 3)); // 4
-    slots.push(...rangeSlots(4, 7, 4, 4, 3)); // 4 → 144
+    slots.push(...rangeSlots(0, 9, 1, 8, 0)); // 80
+    slots.push(...rangeSlots(2, 7, 2, 7, 1)); // 36 → 116
+    slots.push(...rangeSlots(3, 6, 3, 6, 2)); // 16 → 132
+    slots.push(...rangeSlots(3, 6, 4, 5, 3)); // 8 → 140
+    slots.push(...rangeSlots(4, 5, 4, 5, 4)); // 4 → 144
     return slots;
   }
 
-  /** Draak: lang lichaam + kop/staart. */
-  function layoutDragon() {
+  /**
+   * Draak: slangvorm + kam, 86+36+16+4+2 = 144, 5 lagen.
+   */
+  function layoutDraak() {
     /** @type {Slot[]} */
     const slots = [];
-    for (let y = 1; y <= 5; y++) {
-      for (let x = 0; x <= 15; x++) slots.push({ x, y, z: 0 });
-    } // 80
-    slots.push(...rangeSlots(0, 3, 0, 2, 1)); // kop 12
-    slots.push(...rangeSlots(12, 15, 4, 6, 1)); // staart 12
-    slots.push(...rangeSlots(4, 11, 2, 3, 1)); // rug 16
-    slots.push(...rangeSlots(5, 10, 2, 3, 2)); // kam 12 → 132
-    slots.push(...rangeSlots(2, 3, 6, 7, 0)); // 4
-    slots.push(...rangeSlots(12, 13, 0, 1, 0)); // 4
-    slots.push(...rangeSlots(7, 8, 2, 3, 3)); // 4 → 144
+    const row = (y, x0, x1) => {
+      for (let x = x0; x <= x1; x++) slots.push({ x, y, z: 0 });
+    };
+    row(0, 4, 9); // 6
+    row(1, 3, 9); // 7
+    for (let y = 2; y <= 7; y++) row(y, 0, 9); // 60
+    row(8, 0, 6); // 7
+    row(9, 0, 5); // 6 → 86
+    slots.push(...rangeSlots(2, 7, 2, 7, 1)); // 36 → 122
+    slots.push(...rangeSlots(3, 6, 3, 6, 2)); // 16 → 138
+    slots.push(...rangeSlots(4, 5, 4, 5, 3)); // 4 → 142
+    slots.push(...rangeSlots(4, 5, 4, 4, 4)); // 2 → 144
     return slots;
   }
 
-  /** Kruis / plus-vorm: 144 tegels. */
-  function layoutCross() {
+  /**
+   * Kruis / plus: brede balk + armen + stapels = 144, 4 lagen.
+   */
+  function layoutKruis() {
     /** @type {Slot[]} */
     const slots = [];
-    // z0: horizontale balk 14×4 = 56 + verticale armen 4×4 + 4×4 = 32 → 88
-    slots.push(...rangeSlots(0, 13, 4, 7, 0));
-    slots.push(...rangeSlots(5, 8, 0, 3, 0));
-    slots.push(...rangeSlots(5, 8, 8, 11, 0));
-    // z1: 40
-    for (let x = 1; x <= 12; x++) {
-      slots.push({ x, y: 5, z: 1 }, { x, y: 6, z: 1 });
-    } // 24
-    for (let y = 1; y <= 10; y++) {
-      if (y === 5 || y === 6) continue;
-      slots.push({ x: 6, y, z: 1 }, { x: 7, y, z: 1 });
-    } // 16 → 40; z0+z1 = 128
-    // z2: 16
-    slots.push(...rangeSlots(4, 9, 5, 6, 2)); // 12
-    slots.push(...rangeSlots(6, 7, 3, 4, 2)); // 4 → 16; totaal 144
+    slots.push(...rangeSlots(0, 9, 2, 7, 0)); // 60
+    slots.push(...rangeSlots(3, 6, 0, 1, 0)); // 8
+    slots.push(...rangeSlots(3, 6, 8, 9, 0)); // 8 → 76
+    slots.push(...rangeSlots(1, 8, 3, 6, 1)); // 32
+    slots.push(...rangeSlots(4, 5, 1, 2, 1)); // 4
+    slots.push(...rangeSlots(4, 5, 7, 8, 1)); // 4 → 40; z0+z1 = 116
+    slots.push(...rangeSlots(2, 7, 3, 6, 2)); // 24 → 140
+    slots.push(...rangeSlots(4, 5, 4, 5, 3)); // 4 → 144
     return slots;
   }
 
@@ -255,15 +257,15 @@
   }
 
   const LAYOUT_BUILDERS = {
-    turtle: layoutTurtle,
-    pyramid: layoutPyramid,
-    dragon: layoutDragon,
-    cross: layoutCross,
+    schildpad: layoutSchildpad,
+    piramide: layoutPiramide,
+    draak: layoutDraak,
+    kruis: layoutKruis,
     oefening: layoutOefening,
   };
 
   function getLayout(id) {
-    const key = LAYOUT_IDS.includes(id) ? id : "turtle";
+    const key = LAYOUT_IDS.includes(id) ? id : "schildpad";
     const slots = LAYOUT_BUILDERS[key]().map((s) => ({ ...s }));
     return { id: key, label: LAYOUT_LABELS_NL[key], slots };
   }
@@ -282,6 +284,15 @@
       if (s.z > maxZ) maxZ = s.z;
     }
     return { minX, maxX, minY, maxY, maxZ };
+  }
+
+  /** Grondvlak-breedte/hoogte en max z binnen limieten? */
+  function layoutFitsConstraints(slots) {
+    if (!slots || !slots.length || slots.length % 2 !== 0) return false;
+    const b = layoutBounds(slots);
+    const w = b.maxX - b.minX + 1;
+    const h = b.maxY - b.minY + 1;
+    return w <= MAX_FOOTPRINT && h <= MAX_FOOTPRINT && b.maxZ <= MAX_LAYER_Z;
   }
 
   /* ——— free / cover logic ——— */
@@ -686,6 +697,8 @@
     LAYOUT_IDS,
     LAYOUT_LABELS_NL,
     MENU_LAYOUTS,
+    MAX_FOOTPRINT,
+    MAX_LAYER_Z,
     CATALOG,
     CATALOG_BY_ID,
     SUIT_COLORS,
@@ -693,6 +706,7 @@
     tilesMatch,
     getLayout,
     layoutBounds,
+    layoutFitsConstraints,
     covers,
     isFree,
     listFreeIndices,

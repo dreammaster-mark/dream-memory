@@ -1,5 +1,5 @@
 /**
- * Mahjong engine: oplosbaarheid, vrije-tegel-logica, hint/undo/schudden.
+ * Mahjong engine: oplosbaarheid, 10×10-grondvlak, max 5 lagen, paren, hint/undo/schudden.
  */
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
@@ -7,22 +7,64 @@ import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 const E = require("../mahjong/engine.js");
 
+const MENU = ["schildpad", "piramide", "draak", "kruis"];
+
 function cloneTiles(tiles) {
   return tiles.map((t) => ({ ...t }));
 }
 
+function assertPairMultiset(tiles) {
+  const byGroup = new Map();
+  for (const t of tiles) {
+    if (!t || t.removed) continue;
+    const type = E.CATALOG_BY_ID[t.typeId];
+    assert.ok(type, `onbekend type ${t.typeId}`);
+    if (!byGroup.has(type.matchGroup)) byGroup.set(type.matchGroup, 0);
+    byGroup.set(type.matchGroup, byGroup.get(type.matchGroup) + 1);
+  }
+  for (const [g, n] of byGroup) {
+    assert.equal(n % 2, 0, `matchGroup ${g} oneven (${n})`);
+  }
+}
+
 function testLayoutsAndBag() {
   assert.equal(E.fullTileBag().length, 144);
-  for (const id of ["turtle", "pyramid", "dragon", "cross"]) {
-    assert.equal(E.getLayout(id).slots.length, 144, id);
+  assert.equal(E.MAX_FOOTPRINT, 10);
+  assert.equal(E.MAX_LAYER_Z, 4);
+
+  const expectedCounts = {
+    schildpad: 144,
+    piramide: 144,
+    draak: 144,
+    kruis: 144,
+    oefening: 16,
+  };
+
+  for (const id of [...MENU, "oefening"]) {
+    const layout = E.getLayout(id);
+    assert.equal(layout.slots.length, expectedCounts[id], `${id} count`);
+    assert.equal(layout.slots.length % 2, 0, `${id} even`);
+    assert.ok(E.layoutFitsConstraints(layout.slots), `${id} footprint/lagen`);
+    const b = E.layoutBounds(layout.slots);
+    const w = b.maxX - b.minX + 1;
+    const h = b.maxY - b.minY + 1;
+    assert.ok(w <= 10, `${id} breedte ${w}`);
+    assert.ok(h <= 10, `${id} hoogte ${h}`);
+    assert.ok(b.maxZ <= 4, `${id} maxZ ${b.maxZ}`);
+    console.log(
+      `  layout ${id}: ${layout.slots.length} tegels, grond ${w}×${h}, lagen 0..${b.maxZ}`
+    );
   }
-  assert.equal(E.getLayout("oefening").slots.length, 16);
+
+  // Oude ids mogen niet meer de standaardmenu-layouts zijn
+  for (const old of ["turtle", "pyramid", "dragon", "cross"]) {
+    assert.equal(E.LAYOUT_IDS.includes(old), false, `oud id ${old} weg`);
+  }
 }
 
 function testFreeLogic() {
   const layout = E.getLayout("oefening");
   const slots = layout.slots;
-  // Vul alle slots met dummy tegels
   const tiles = slots.map((_, i) => ({
     slotIndex: i,
     typeId: "bamboo-1",
@@ -30,14 +72,11 @@ function testFreeLogic() {
   }));
   const free = E.listFreeIndices(slots, tiles);
   assert.ok(free.length >= 2, "minstens 2 vrije tegels op vol bord");
-  // Verwijder alles op z=1 → onderliggende worden mogelijk vrij
   for (let i = 0; i < slots.length; i++) {
     if (slots[i].z === 1) tiles[i].removed = true;
   }
   const free2 = E.listFreeIndices(slots, tiles);
   assert.ok(free2.every((i) => slots[i].z === 0));
-  // Blokkeer midden: zet tegels links én rechts van een kandidaat
-  // (basischeck: isFree false als covered)
   const topIdx = slots.findIndex((s) => s.z === 1);
   if (topIdx >= 0) {
     tiles[topIdx].removed = false;
@@ -61,7 +100,7 @@ function testMatching() {
 }
 
 function testSolvableDeals() {
-  const layouts = ["oefening", "turtle", "pyramid", "dragon", "cross"];
+  const layouts = ["oefening", ...MENU];
   for (const id of layouts) {
     let ok = 0;
     for (let s = 0; s < 40; s++) {
@@ -69,6 +108,7 @@ function testSolvableDeals() {
       assert.ok(deal, `deal ${id} seed-base ${s}`);
       const slots = E.getLayout(id).slots;
       assert.equal(deal.tiles.length, slots.length);
+      assertPairMultiset(deal.tiles);
       assert.ok(
         E.replaySolution(slots, deal.tiles, deal.solutionPath),
         `replay ${id} seed ${deal.seed}`
@@ -96,11 +136,9 @@ function testHintUndoShuffle() {
   assert.equal(E.removePair(tiles, hint[0], hint[1]), true);
   assert.equal(E.remainingTiles(tiles), before - 2);
 
-  // Undo = herstel snapshot
   tiles = snapshot;
   assert.equal(E.remainingTiles(tiles), before);
 
-  // Speel bijna leeg via solution path, dan schudden
   tiles = cloneTiles(deal.tiles);
   const path = deal.solutionPath;
   for (let i = 0; i < Math.min(4, path.length - 1); i++) {
@@ -112,6 +150,7 @@ function testHintUndoShuffle() {
   const shuffled = E.shuffleRemaining(slots, tiles, 99);
   assert.equal(shuffled.ok, true, "schudden ok");
   assert.equal(E.remainingTiles(shuffled.tiles), left);
+  assertPairMultiset(shuffled.tiles.filter((t) => !t.removed));
 }
 
 function main() {

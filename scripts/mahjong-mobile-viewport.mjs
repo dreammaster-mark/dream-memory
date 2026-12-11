@@ -29,7 +29,7 @@ const VIEWPORTS = [
   { w: 915, h: 412, label: "412x915-landscape" },
 ];
 
-const LAYOUTS = ["turtle", "pyramid", "dragon", "cross"];
+const LAYOUTS = ["schildpad", "piramide", "draak", "kruis"];
 
 function passHash(name, password) {
   return createHash("sha256")
@@ -346,7 +346,7 @@ async function runViewport(browser, base, vp) {
     const r = await fetch("./version.json", { cache: "no-store" });
     return (await r.json()).version;
   });
-  assert.equal(ver, "2026.0002", `${vp.label}: version`);
+  assert.equal(ver, "2026.0003", `${vp.label}: version`);
 
   for (const layoutId of LAYOUTS) {
     const label = `${vp.label}/${layoutId}`;
@@ -371,6 +371,39 @@ async function runViewport(browser, base, vp) {
     await sleep(120);
     await page.evaluate(() => window.__mahjongTest.fitBoard("layout"));
     await sleep(80);
+
+    // Staand: tegelbreedte ≈ wrap/10. Liggend: hoogte mag beperken (min van w/h).
+    const tileWInfo = await page.evaluate(() => {
+      const tile = document.querySelector(".mj-tile");
+      const wrap = document.getElementById("board-wrap");
+      if (!tile || !wrap) return null;
+      return {
+        tileW: tile.getBoundingClientRect().width,
+        wrapW: wrap.clientWidth,
+        wrapH: wrap.clientHeight,
+        viewportW: window.innerWidth,
+        viewportH: window.innerHeight,
+      };
+    });
+    assert.ok(tileWInfo, `${label}: geen tegelmeting`);
+    const portrait = tileWInfo.viewportH >= tileWInfo.viewportW;
+    if (portrait) {
+      const expectedApprox = tileWInfo.wrapW / 10;
+      assert.ok(
+        tileWInfo.tileW > expectedApprox * 0.55 &&
+          tileWInfo.tileW < expectedApprox * 1.35,
+        `${label}: tegelbreedte ${tileWInfo.tileW.toFixed(1)} niet ~ wrap/10 (${expectedApprox.toFixed(1)})`
+      );
+    } else {
+      assert.ok(
+        tileWInfo.tileW + 0.5 >= 28,
+        `${label}: liggend tegel te smal (${tileWInfo.tileW})`
+      );
+      assert.ok(
+        tileWInfo.tileW <= tileWInfo.wrapW / 10 + 2,
+        `${label}: liggend tegel breder dan wrap/10 (${tileWInfo.tileW})`
+      );
+    }
 
     await assertTilesInScrollArea(page, label);
     await assertTapWorksAfterZoomScroll(page, label);

@@ -14,12 +14,13 @@
   const TILE_H = 54;
   const TILE_GAP_X = 2;
   const TILE_GAP_Y = 2;
-  const TILE_LIFT = 10;
-  const TILE_Z_X = 6;
-  const BOARD_PAD = 14;
-  const SHADOW_X = 10;
-  const SHADOW_Y = 14;
-  const SELECT_LIFT = 8;
+  /** Kleine 3D-offset zodat 10×10 + lagen nog netjes op gsm past. */
+  const TILE_LIFT = 5;
+  const TILE_Z_X = 3;
+  const BOARD_PAD = 10;
+  const SHADOW_X = 8;
+  const SHADOW_Y = 10;
+  const SELECT_LIFT = 6;
   const MIN_TILE_PX = 28;
   const ZOOM_STEP = 1.18;
   const SCROLL_PAD = 12;
@@ -43,8 +44,8 @@
   /** @type {string | null} */
   let pendingEmailPlayer = null;
 
-  let layoutId = "turtle";
-  let topLayoutId = "turtle";
+  let layoutId = "schildpad";
+  let topLayoutId = "schildpad";
   let seed = 0;
   /** @type {ReturnType<ReturnType<typeof E>["getLayout"]> | null} */
   let layout = null;
@@ -861,6 +862,16 @@
       const p = JSON.parse(raw);
       if (!p || p.v !== 1 || !Array.isArray(p.tiles)) return null;
       if (E().remainingTiles(p.tiles) <= 0) return null;
+      // Oude layout-ids (turtle/…) of onbekende indelingen: netjes laten vervallen.
+      if (!E().LAYOUT_IDS.includes(p.layoutId)) {
+        localStorage.removeItem(SAVE_KEY);
+        return null;
+      }
+      const expected = E().getLayout(p.layoutId).slots.length;
+      if (p.tiles.length !== expected) {
+        localStorage.removeItem(SAVE_KEY);
+        return null;
+      }
       return p;
     } catch {
       return null;
@@ -1074,11 +1085,7 @@
       el.style.height = `${TILE_H}px`;
       el.style.zIndex = String(10 + slot.z * 20 + slot.y);
       el.setAttribute("aria-label", type ? type.label : "Tegel");
-      el.innerHTML =
-        `<span class="mj-tile-face" style="color:${type ? type.color : "#333"}">` +
-        `<span class="mj-glyph">${type ? type.symbol : "?"}</span>` +
-        `<span class="mj-caption">${type ? shortCaption(type) : ""}</span>` +
-        `</span>`;
+      el.innerHTML = renderTileFaceHtml(type);
       bindTilePointer(el, i);
       board.appendChild(el);
     }
@@ -1090,9 +1097,268 @@
     if (type.suit === "bamboo" || type.suit === "dots" || type.suit === "chars") {
       return String(type.value);
     }
+    if (type.suit === "wind") {
+      return { east: "O", south: "Z", west: "W", north: "N" }[type.value] || "";
+    }
+    if (type.suit === "dragon") {
+      return { red: "R", green: "G", white: "W" }[type.value] || "";
+    }
     if (type.suit === "flower") return "B";
     if (type.suit === "season") return "S";
     return "";
+  }
+
+  /**
+   * Dikkere, gsm-vriendelijke tegeltekening (SVG) i.p.v. fijne unicode-glyphs.
+   */
+  function renderTileFaceHtml(type) {
+    if (!type) {
+      return `<span class="mj-tile-face"><span class="mj-glyph">?</span></span>`;
+    }
+    const color = type.color || "#333";
+    const art = tileArtSvg(type);
+    const cap = shortCaption(type);
+    return (
+      `<span class="mj-tile-face" style="color:${color}">` +
+      `<span class="mj-art" aria-hidden="true">${art}</span>` +
+      `<span class="mj-caption">${cap}</span>` +
+      `</span>`
+    );
+  }
+
+  function tileArtSvg(type) {
+    const c = type.color || "#333";
+    if (type.suit === "bamboo") return svgBamboo(Number(type.value), c);
+    if (type.suit === "dots") return svgDots(Number(type.value), c);
+    if (type.suit === "chars") return svgChars(Number(type.value), c);
+    if (type.suit === "wind") return svgWind(String(type.value), c);
+    if (type.suit === "dragon") return svgDragon(String(type.value), c);
+    if (type.suit === "flower") return svgFlower(String(type.value), c);
+    if (type.suit === "season") return svgSeason(String(type.value), c);
+    return `<svg viewBox="0 0 40 40" class="mj-svg"><text x="20" y="26" text-anchor="middle" font-size="18" font-weight="800" fill="${c}">?</text></svg>`;
+  }
+
+  function svgBamboo(n, c) {
+    const layouts = {
+      1: [[20, 8, 20, 32]],
+      2: [
+        [14, 8, 14, 32],
+        [26, 8, 26, 32],
+      ],
+      3: [
+        [12, 8, 12, 32],
+        [20, 8, 20, 32],
+        [28, 8, 28, 32],
+      ],
+      4: [
+        [12, 6, 12, 18],
+        [28, 6, 28, 18],
+        [12, 22, 12, 34],
+        [28, 22, 28, 34],
+      ],
+      5: [
+        [12, 6, 12, 18],
+        [28, 6, 28, 18],
+        [20, 14, 20, 26],
+        [12, 22, 12, 34],
+        [28, 22, 28, 34],
+      ],
+      6: [
+        [12, 6, 12, 18],
+        [20, 6, 20, 18],
+        [28, 6, 28, 18],
+        [12, 22, 12, 34],
+        [20, 22, 20, 34],
+        [28, 22, 28, 34],
+      ],
+      7: [
+        [20, 4, 20, 14],
+        [12, 16, 12, 26],
+        [20, 16, 20, 26],
+        [28, 16, 28, 26],
+        [12, 28, 12, 36],
+        [20, 28, 20, 36],
+        [28, 28, 28, 36],
+      ],
+      8: [
+        [12, 4, 12, 14],
+        [20, 4, 20, 14],
+        [28, 4, 28, 14],
+        [12, 16, 12, 24],
+        [28, 16, 28, 24],
+        [12, 26, 12, 36],
+        [20, 26, 20, 36],
+        [28, 26, 28, 36],
+      ],
+      9: [
+        [12, 4, 12, 14],
+        [20, 4, 20, 14],
+        [28, 4, 28, 14],
+        [12, 16, 12, 24],
+        [20, 16, 20, 24],
+        [28, 16, 28, 24],
+        [12, 26, 12, 36],
+        [20, 26, 20, 36],
+        [28, 26, 28, 36],
+      ],
+    };
+    const lines = layouts[n] || layouts[1];
+    const sticks = lines
+      .map(
+        ([x1, y1, x2, y2]) =>
+          `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${c}" stroke-width="4.2" stroke-linecap="round"/>` +
+          `<line x1="${x1}" y1="${(y1 + y2) / 2 - 2}" x2="${x2}" y2="${(y1 + y2) / 2 + 2}" stroke="#0a4a24" stroke-width="1.6" stroke-linecap="round" opacity="0.55"/>`
+      )
+      .join("");
+    return `<svg viewBox="0 0 40 40" class="mj-svg">${sticks}</svg>`;
+  }
+
+  function svgDots(n, c) {
+    const pos = {
+      1: [[20, 20]],
+      2: [
+        [13, 13],
+        [27, 27],
+      ],
+      3: [
+        [12, 12],
+        [20, 20],
+        [28, 28],
+      ],
+      4: [
+        [13, 13],
+        [27, 13],
+        [13, 27],
+        [27, 27],
+      ],
+      5: [
+        [12, 12],
+        [28, 12],
+        [20, 20],
+        [12, 28],
+        [28, 28],
+      ],
+      6: [
+        [13, 10],
+        [27, 10],
+        [13, 20],
+        [27, 20],
+        [13, 30],
+        [27, 30],
+      ],
+      7: [
+        [12, 9],
+        [28, 9],
+        [20, 15],
+        [12, 22],
+        [28, 22],
+        [12, 31],
+        [28, 31],
+      ],
+      8: [
+        [12, 9],
+        [28, 9],
+        [12, 17],
+        [28, 17],
+        [12, 25],
+        [28, 25],
+        [12, 33],
+        [28, 33],
+      ],
+      9: [
+        [11, 10],
+        [20, 10],
+        [29, 10],
+        [11, 20],
+        [20, 20],
+        [29, 20],
+        [11, 30],
+        [20, 30],
+        [29, 30],
+      ],
+    };
+    const r = n === 1 ? 7.5 : n <= 5 ? 5.2 : 4.4;
+    const dots = (pos[n] || pos[1])
+      .map(
+        ([x, y]) =>
+          `<circle cx="${x}" cy="${y}" r="${r}" fill="${c}"/>` +
+          `<circle cx="${x - r * 0.28}" cy="${y - r * 0.28}" r="${r * 0.28}" fill="#fff" opacity="0.45"/>`
+      )
+      .join("");
+    return `<svg viewBox="0 0 40 40" class="mj-svg">${dots}</svg>`;
+  }
+
+  function svgChars(n, c) {
+    const glyphs = {
+      1: "一",
+      2: "二",
+      3: "三",
+      4: "四",
+      5: "五",
+      6: "六",
+      7: "七",
+      8: "八",
+      9: "九",
+    };
+    const g = glyphs[n] || String(n);
+    return (
+      `<svg viewBox="0 0 40 40" class="mj-svg">` +
+      `<text x="20" y="22" text-anchor="middle" dominant-baseline="middle" font-size="22" font-weight="900" fill="${c}" font-family="Georgia,serif">${g}</text>` +
+      `<text x="20" y="35" text-anchor="middle" font-size="9" font-weight="800" fill="${c}" opacity="0.9">萬</text>` +
+      `</svg>`
+    );
+  }
+
+  function svgWind(id, c) {
+    const map = { east: "東", south: "南", west: "西", north: "北" };
+    const g = map[id] || "?";
+    return (
+      `<svg viewBox="0 0 40 40" class="mj-svg">` +
+      `<rect x="5" y="5" width="30" height="30" rx="3" fill="none" stroke="${c}" stroke-width="3"/>` +
+      `<text x="20" y="23" text-anchor="middle" dominant-baseline="middle" font-size="20" font-weight="900" fill="${c}" font-family="Georgia,serif">${g}</text>` +
+      `</svg>`
+    );
+  }
+
+  function svgDragon(id, c) {
+    if (id === "white") {
+      return (
+        `<svg viewBox="0 0 40 40" class="mj-svg">` +
+        `<rect x="7" y="7" width="26" height="26" rx="2" fill="none" stroke="${c}" stroke-width="4.5"/>` +
+        `<rect x="12" y="12" width="16" height="16" rx="1" fill="none" stroke="${c}" stroke-width="2.5" opacity="0.55"/>` +
+        `</svg>`
+      );
+    }
+    const g = id === "red" ? "中" : "發";
+    const fill = id === "red" ? "#c62828" : "#1b7a3d";
+    return (
+      `<svg viewBox="0 0 40 40" class="mj-svg">` +
+      `<text x="20" y="24" text-anchor="middle" dominant-baseline="middle" font-size="24" font-weight="900" fill="${fill}" font-family="Georgia,serif">${g}</text>` +
+      `</svg>`
+    );
+  }
+
+  function svgFlower(id, c) {
+    const marks = { plum: "梅", orchid: "蘭", chrys: "菊", bamboo: "竹" };
+    const g = marks[id] || "花";
+    return (
+      `<svg viewBox="0 0 40 40" class="mj-svg">` +
+      `<circle cx="20" cy="16" r="9" fill="none" stroke="${c}" stroke-width="3.2"/>` +
+      `<circle cx="20" cy="16" r="3.2" fill="${c}"/>` +
+      `<text x="20" y="34" text-anchor="middle" font-size="11" font-weight="800" fill="${c}" font-family="Georgia,serif">${g}</text>` +
+      `</svg>`
+    );
+  }
+
+  function svgSeason(id, c) {
+    const marks = { spring: "春", summer: "夏", autumn: "秋", winter: "冬" };
+    const g = marks[id] || "季";
+    return (
+      `<svg viewBox="0 0 40 40" class="mj-svg">` +
+      `<polygon points="20,5 33,33 7,33" fill="none" stroke="${c}" stroke-width="3.2" stroke-linejoin="round"/>` +
+      `<text x="20" y="27" text-anchor="middle" font-size="11" font-weight="800" fill="${c}" font-family="Georgia,serif">${g}</text>` +
+      `</svg>`
+    );
   }
 
   function syncAppHeight() {
@@ -1119,12 +1385,24 @@
     return Math.min((ww - pad) / bw, (wh - pad) / bh);
   }
 
+  /** Staand: vul de breedte (~10 tegels); liggend: kleinste van breedte/hoogte. */
+  function computeWidthPreferFit() {
+    const { ww, wh } = measureBoardViewport();
+    const bw = Math.max(1, boardLogicalW);
+    const bh = Math.max(1, boardLogicalH);
+    const pad = SCROLL_PAD * 2;
+    const widthFit = (ww - pad) / bw;
+    const heightFit = (wh - pad) / bh;
+    if (ww > wh) return Math.min(widthFit, heightFit);
+    return widthFit;
+  }
+
   function minTileScale() {
     return MIN_TILE_PX / TILE_W;
   }
 
   function defaultBoardScale() {
-    return Math.max(computeBaseFit(), minTileScale());
+    return Math.max(computeWidthPreferFit(), minTileScale());
   }
 
   function maxBoardScale() {
@@ -1606,7 +1884,7 @@
 
     document.querySelectorAll("#layout-chips .size-chip").forEach((btn) => {
       btn.addEventListener("click", () => {
-        layoutId = btn.dataset.layout || "turtle";
+        layoutId = btn.dataset.layout || "schildpad";
         syncLayoutChips();
       });
     });
