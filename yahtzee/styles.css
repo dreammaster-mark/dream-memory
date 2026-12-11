@@ -1179,81 +1179,165 @@ body {
 }
 
 .die {
+  --die-size: min(68px, 14vw);
   flex: 1 1 0;
-  aspect-ratio: 1;
+  width: var(--die-size);
+  height: var(--die-size);
   max-width: 68px;
   min-width: 48px;
+  aspect-ratio: 1;
   border: none;
   border-radius: 12px;
-  background: linear-gradient(145deg, #f7fbff 0%, #d9e7f5 100%);
+  background: transparent;
   color: #0a2744;
-  box-shadow:
-    0 4px 0 #7a93a8,
-    0 8px 16px rgba(0, 0, 0, 0.35);
+  box-shadow: none;
   display: grid;
   place-items: center;
   padding: 0;
   cursor: pointer;
   touch-action: manipulation;
   position: relative;
-  transition: transform 0.12s ease, box-shadow 0.12s ease;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 0.12s ease;
+  perspective: 420px;
+  perspective-origin: 50% 45%;
 }
 
 .die:disabled {
   cursor: default;
-  opacity: 0.85;
+  opacity: 0.9;
 }
 
 .die.is-held {
   outline: 3px solid var(--red-bright);
-  outline-offset: 1px;
+  outline-offset: 2px;
   transform: translateY(4px);
-  box-shadow: 0 1px 0 #7a93a8, 0 4px 10px rgba(0, 0, 0, 0.3);
 }
 
 .die.is-held::after {
   content: "vast";
   position: absolute;
-  bottom: 3px;
+  bottom: -2px;
   left: 50%;
   transform: translateX(-50%);
+  z-index: 3;
   font-size: 0.55rem;
   font-weight: 800;
   letter-spacing: 0.04em;
   text-transform: uppercase;
   color: var(--red);
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.5);
+  pointer-events: none;
+}
+
+.die-scene {
+  width: 82%;
+  height: 82%;
+  display: grid;
+  place-items: center;
+  transform-style: preserve-3d;
+  pointer-events: none;
+}
+
+.die-cube {
+  --end-rx: 0deg;
+  --end-ry: 0deg;
+  --end-rz: 0deg;
+  --mid-rx: 180deg;
+  --mid-ry: 220deg;
+  --mid-rz: 90deg;
+  --spin-rx: 720deg;
+  --spin-ry: 900deg;
+  --spin-rz: 360deg;
+  --roll-dur: 1600ms;
+  --roll-delay: 0ms;
+  position: relative;
+  width: 100%;
+  height: 100%;
+  transform-style: preserve-3d;
+  will-change: transform;
+  transform: rotateX(var(--end-rx)) rotateY(var(--end-ry)) rotateZ(var(--end-rz));
+  backface-visibility: hidden;
+}
+
+.die.is-rolling .die-cube {
+  animation: die-tumble-3d var(--roll-dur) cubic-bezier(0.12, 0.72, 0.18, 1) var(--roll-delay) both;
 }
 
 .die.is-rolling {
-  animation: die-roll 0.7s cubic-bezier(0.2, 0.7, 0.3, 1);
+  animation: die-bounce-y var(--roll-dur, 1600ms) cubic-bezier(0.12, 0.72, 0.18, 1) var(--roll-delay, 0ms) both;
 }
 
-@keyframes die-roll {
+@keyframes die-bounce-y {
   0% {
-    transform: translateY(0) rotate(0deg) scale(1);
+    transform: translateY(0);
   }
-  20% {
-    transform: translateY(-18px) rotate(90deg) scale(1.05);
+  18% {
+    transform: translateY(-14px);
   }
-  45% {
-    transform: translateY(4px) rotate(200deg) scale(0.96);
+  42% {
+    transform: translateY(3px);
   }
-  70% {
-    transform: translateY(-8px) rotate(300deg) scale(1.02);
+  68% {
+    transform: translateY(-6px);
   }
   100% {
-    transform: translateY(0) rotate(360deg) scale(1);
+    transform: translateY(0);
+  }
+}
+
+@keyframes die-tumble-3d {
+  0% {
+    transform: rotateX(0deg) rotateY(0deg) rotateZ(0deg) scale(1);
+  }
+  22% {
+    transform: rotateX(var(--mid-rx)) rotateY(var(--mid-ry)) rotateZ(var(--mid-rz)) scale(1.06);
+  }
+  55% {
+    transform: rotateX(var(--spin-rx)) rotateY(var(--spin-ry)) rotateZ(var(--spin-rz)) scale(0.97);
+  }
+  100% {
+    transform: rotateX(var(--end-rx)) rotateY(var(--end-ry)) rotateZ(var(--end-rz)) scale(1);
   }
 }
 
 .die-face {
-  width: 78%;
-  height: 78%;
+  position: absolute;
+  inset: 0;
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   grid-template-rows: repeat(3, 1fr);
-  gap: 6%;
-  padding: 4%;
+  gap: 7%;
+  padding: 12%;
+  border-radius: 10px;
+  background: linear-gradient(145deg, #f7fbff 0%, #d9e7f5 55%, #c5d6e8 100%);
+  color: #0a2744;
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.55),
+    inset 0 -2px 4px rgba(10, 39, 68, 0.12);
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  transform-style: preserve-3d;
+}
+
+/* half-diepth ≈ 41% van --die-size (scene is 82% van de steen) */
+.die-face.face-front {
+  transform: rotateY(0deg) translateZ(calc(var(--die-size) * 0.41));
+}
+.die-face.face-back {
+  transform: rotateY(180deg) translateZ(calc(var(--die-size) * 0.41));
+}
+.die-face.face-right {
+  transform: rotateY(90deg) translateZ(calc(var(--die-size) * 0.41));
+}
+.die-face.face-left {
+  transform: rotateY(-90deg) translateZ(calc(var(--die-size) * 0.41));
+}
+.die-face.face-top {
+  transform: rotateX(90deg) translateZ(calc(var(--die-size) * 0.41));
+}
+.die-face.face-bottom {
+  transform: rotateX(-90deg) translateZ(calc(var(--die-size) * 0.41));
 }
 
 .pip {
@@ -1437,15 +1521,32 @@ body {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
+  *:not(.die-cube):not(.die.is-rolling),
+  *:not(.die-cube):not(.die.is-rolling)::before,
+  *:not(.die-cube):not(.die.is-rolling)::after {
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
   }
 
+  /* Korte, eenvoudige flip i.p.v. lange 3D-tuimeling */
   .die.is-rolling {
-    animation: none;
+    animation: die-bounce-y 320ms ease-out both !important;
+  }
+
+  .die.is-rolling .die-cube {
+    animation: die-tumble-reduced 320ms ease-out both !important;
+  }
+
+  @keyframes die-tumble-reduced {
+    0% {
+      transform: rotateX(0deg) rotateY(0deg) rotateZ(0deg);
+    }
+    55% {
+      transform: rotateX(calc(var(--end-rx) + 180deg)) rotateY(var(--end-ry)) rotateZ(0deg);
+    }
+    100% {
+      transform: rotateX(var(--end-rx)) rotateY(var(--end-ry)) rotateZ(var(--end-rz));
+    }
   }
 }
 

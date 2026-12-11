@@ -105,14 +105,38 @@ async function main() {
   await host.waitForSelector("#screen-play.active", { timeout: 20000 });
   await guest.waitForSelector("#screen-play.active", { timeout: 20000 });
 
-  // Host gooit
-  await host.click("#btn-roll");
-  await host.waitForTimeout(900);
-  await guest.waitForTimeout(200);
+  // Host gooit — knop uit tijdens animatie; beide wachten op einde
+  const hostRoll = host.locator("#btn-roll");
+  await hostRoll.click();
+  assert.equal(await hostRoll.isDisabled(), true, "host Gooi uit tijdens rol");
+  await host.waitForFunction(
+    () => window.__yahtzeeTest?.getState?.()?.phase === "scoring",
+    null,
+    { timeout: 5000 }
+  );
+  await guest.waitForFunction(
+    () => {
+      const st = window.__yahtzeeTest?.getState?.();
+      return st && st.hasRolled && st.phase === "scoring";
+    },
+    null,
+    { timeout: 5000 }
+  );
+  await host.waitForTimeout(100);
+  await guest.waitForTimeout(100);
 
   const hostDice = await host.evaluate(() => window.__yahtzeeTest.getState().dice);
   const guestDice = await guest.evaluate(() => window.__yahtzeeTest.getState().dice);
   assert.deepEqual(guestDice, hostDice, "dobbelstenen synchroon na worp");
+
+  const hostShown = await host.evaluate(() =>
+    [...document.querySelectorAll("#dice-row .die")].map((el) => Number(el.dataset.value))
+  );
+  const guestShown = await guest.evaluate(() =>
+    [...document.querySelectorAll("#dice-row .die")].map((el) => Number(el.dataset.value))
+  );
+  assert.deepEqual(hostShown, hostDice, "host getoonde ogen = worp");
+  assert.deepEqual(guestShown, guestDice, "guest getoonde ogen = worp");
 
   // Host houdt steen 0 vast
   await host.locator('.die[data-index="0"]').click();

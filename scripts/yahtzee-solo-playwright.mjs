@@ -1,5 +1,5 @@
 /**
- * Playwright: solo Yahtzee tot einde + top-10 invoer.
+ * Playwright: solo Yahtzee tot einde + top-10 invoer + dobbel-animatie/ogen.
  */
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
@@ -17,6 +17,8 @@ const MIME = {
   ".png": "image/png",
   ".webmanifest": "application/manifest+json",
 };
+
+const PIP_COUNTS = { 1: 1, 2: 2, 3: 3, 4: 4, 5: 5, 6: 6 };
 
 function passHash(name, password) {
   return createHash("sha256")
@@ -80,10 +82,53 @@ async function main() {
     const r = await fetch("./version.json", { cache: "no-store" });
     return (await r.json()).version;
   });
-  assert.equal(ver, "2026.0001");
+  assert.equal(ver, "2026.0002");
 
   await page.click("#btn-solo");
   await page.waitForSelector("#screen-play.active");
+
+  // Echte worp: Gooi uit tijdens animatie, daarna ogen = worp
+  const rollBtn = page.locator("#btn-roll");
+  assert.equal(await rollBtn.isDisabled(), false);
+  await rollBtn.click();
+  await page.waitForFunction(
+    () => document.getElementById("btn-roll")?.disabled === true,
+    null,
+    { timeout: 2000 }
+  );
+  await page.waitForFunction(
+    () => {
+      const st = window.__yahtzeeTest?.getState?.();
+      const btn = document.getElementById("btn-roll");
+      return st && st.hasRolled && st.phase === "scoring" && btn && !btn.disabled;
+    },
+    null,
+    { timeout: 5000 }
+  );
+
+  const afterRoll = await page.evaluate(() => {
+    const st = window.__yahtzeeTest.getState();
+    const diceEls = [...document.querySelectorAll("#dice-row .die")];
+    return {
+      stateDice: st.dice,
+      shown: diceEls.map((el) => {
+        const value = Number(el.dataset.value);
+        const face = el.querySelector(`.die-face[data-face="${value}"]`);
+        const pipOn = face ? face.querySelectorAll(".pip.on").length : -1;
+        return { value, pipOn, faces: el.querySelectorAll(".die-face").length };
+      }),
+    };
+  });
+  assert.equal(afterRoll.shown.length, 5);
+  for (let i = 0; i < 5; i++) {
+    assert.equal(afterRoll.shown[i].value, afterRoll.stateDice[i], `steen ${i} data-value`);
+    assert.equal(afterRoll.shown[i].faces, 6, `steen ${i} heeft 6 vlakken`);
+    assert.equal(
+      afterRoll.shown[i].pipOn,
+      PIP_COUNTS[afterRoll.stateDice[i]],
+      `steen ${i} ogen op resultaatvlak`
+    );
+  }
 
   // Speel alle 13 beurten via test-hook (snelle deterministische route)
   await page.evaluate(() => {
