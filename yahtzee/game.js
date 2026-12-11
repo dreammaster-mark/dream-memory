@@ -7,7 +7,9 @@
   const GAME_ID = "yahtzee";
   const GAME_NAME = "Yahtzee";
   const MAX_ROLLS = 3;
-  const ROLL_ANIM_MS = 700;
+  /** Basisduur volle 3D-rol (niet-reduced); effectief ~1,4–1,8 s per steen */
+  const ROLL_ANIM_MS = 1600;
+  const ROLL_ANIM_MS_REDUCED = 320;
   const TURNS_PER_PLAYER = 13;
 
   const REMOTE_BIN_URL = "https://jsonstorage.com/L1AI_iu6Jdz6no";
@@ -79,6 +81,98 @@
     5: [0, 2, 4, 6, 8],
     6: [0, 2, 3, 5, 6, 8],
   };
+
+  /**
+   * Kubusvlakken (tegengestelden som = 7):
+   * top=1, bottom=6, front=3, back=4, left=2, right=5
+   * Rotatie brengt het gekozen vlak naar voren (richting camera).
+   */
+  const FACE_ORDER = [
+    { value: 1, cls: "face-top" },
+    { value: 6, cls: "face-bottom" },
+    { value: 3, cls: "face-front" },
+    { value: 4, cls: "face-back" },
+    { value: 2, cls: "face-left" },
+    { value: 5, cls: "face-right" },
+  ];
+
+  /** Eindrotatie zodat `value` naar de camera wijst */
+  const FACE_END_ROT = {
+    1: { rx: -90, ry: 0, rz: 0 },
+    2: { rx: 0, ry: 90, rz: 0 },
+    3: { rx: 0, ry: 0, rz: 0 },
+    4: { rx: 0, ry: 180, rz: 0 },
+    5: { rx: 0, ry: -90, rz: 0 },
+    6: { rx: 90, ry: 0, rz: 0 },
+  };
+
+  function prefersReducedMotion() {
+    try {
+      return Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
+    } catch {
+      return false;
+    }
+  }
+
+  /** Deterministische PRNG zodat host/guest dezelfde tuimeling zien */
+  function mulberry32(seed) {
+    let a = seed >>> 0;
+    return () => {
+      a = (a + 0x6d2b79f5) >>> 0;
+      let t = a;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  function rollTimingForDie(rand, reduced) {
+    if (reduced) {
+      return {
+        durationMs: ROLL_ANIM_MS_REDUCED + Math.floor(rand() * 80),
+        delayMs: Math.floor(rand() * 40),
+      };
+    }
+    // ~1,4–1,8 s + kleine stagger
+    return {
+      durationMs: 1400 + Math.floor(rand() * 400),
+      delayMs: Math.floor(rand() * 160),
+    };
+  }
+
+  function tumbleSpins(rand, reduced) {
+    if (reduced) {
+      return {
+        sx: (rand() < 0.5 ? 1 : -1) * 360,
+        sy: (rand() < 0.5 ? 1 : -1) * 180,
+        sz: (rand() < 0.5 ? 1 : -1) * 90,
+      };
+    }
+    const extra = (min, max) => (min + Math.floor(rand() * (max - min + 1))) * 360;
+    const sign = () => (rand() < 0.5 ? 1 : -1);
+    return {
+      sx: sign() * extra(2, 4),
+      sy: sign() * extra(2, 5),
+      sz: sign() * extra(1, 3),
+    };
+  }
+
+  function fillFacePips(faceEl, value) {
+    const pips = PIP_MAP[value] || [];
+    for (let p = 0; p < 9; p++) {
+      const pip = document.createElement("span");
+      pip.className = "pip" + (pips.includes(p) ? " on" : "");
+      faceEl.appendChild(pip);
+    }
+  }
+
+  function applyCubeOrientation(cube, value) {
+    const end = FACE_END_ROT[value] || FACE_END_ROT[1];
+    cube.style.setProperty("--end-rx", `${end.rx}deg`);
+    cube.style.setProperty("--end-ry", `${end.ry}deg`);
+    cube.style.setProperty("--end-rz", `${end.rz}deg`);
+    cube.style.transform = `rotateX(${end.rx}deg) rotateY(${end.ry}deg) rotateZ(${end.rz}deg)`;
+  }
 
   /* ——— auth helpers (zelfde flow als schuifspel) ——— */
   function loadPlayersStore() {
@@ -727,28 +821,65 @@
     el.textContent = bits.join(" · ");
   }
 
-  function renderDice() {
+  function renderDice(rollOpts) {
     const row = $("dice-row");
     if (!row) return;
+    const reduced = prefersReducedMotion();
+    const animSeed = rollOpts?.seed ?? rollToken;
+    const randBase = mulberry32((animSeed * 2654435761) >>> 0);
     row.innerHTML = "";
     for (let i = 0; i < 5; i++) {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "die";
       btn.dataset.index = String(i);
+      btn.dataset.value = String(dice[i]);
       btn.setAttribute("aria-label", `Dobbelsteen ${i + 1}: ${dice[i]}${held[i] ? ", vastgehouden" : ""}`);
       if (held[i]) btn.classList.add("is-held");
-      if (rolling && !held[i]) btn.classList.add("is-rolling");
+      const shouldRoll = Boolean(rolling && !held[i] && rollOpts?.animate);
+      if (shouldRoll) btn.classList.add("is-rolling");
       btn.disabled = !canInteract() || !hasRolled || phase === "done";
-      const face = document.createElement("div");
-      face.className = "die-face";
-      const pips = PIP_MAP[dice[i]] || [];
-      for (let p = 0; p < 9; p++) {
-        const pip = document.createElement("span");
-        pip.className = "pip" + (pips.includes(p) ? " on" : "");
-        face.appendChild(pip);
+
+      const scene = document.createElement("span");
+      scene.className = "die-scene";
+      const cube = document.createElement("span");
+      cube.className = "die-cube";
+      for (const faceDef of FACE_ORDER) {
+        const face = document.createElement("span");
+        face.className = `die-face ${faceDef.cls}`;
+        face.dataset.face = String(faceDef.value);
+        fillFacePips(face, faceDef.value);
+        cube.appendChild(face);
       }
-      btn.appendChild(face);
+      applyCubeOrientation(cube, dice[i]);
+
+      if (shouldRoll) {
+        const rand = mulberry32(((animSeed + 1) * 10007 + i * 9176) >>> 0);
+        // consume a bit from base so call order stays stable
+        randBase();
+        const { durationMs, delayMs } = rollTimingForDie(rand, reduced);
+        const spins = tumbleSpins(rand, reduced);
+        const end = FACE_END_ROT[dice[i]] || FACE_END_ROT[1];
+        const midRx = end.rx + spins.sx * 0.45 + (rand() * 180 - 90);
+        const midRy = end.ry + spins.sy * 0.55 + (rand() * 180 - 90);
+        const midRz = end.rz + spins.sz * 0.4 + (rand() * 120 - 60);
+        btn.style.setProperty("--roll-dur", `${durationMs}ms`);
+        btn.style.setProperty("--roll-delay", `${delayMs}ms`);
+        cube.style.setProperty("--roll-dur", `${durationMs}ms`);
+        cube.style.setProperty("--roll-delay", `${delayMs}ms`);
+        cube.style.setProperty("--mid-rx", `${midRx}deg`);
+        cube.style.setProperty("--mid-ry", `${midRy}deg`);
+        cube.style.setProperty("--mid-rz", `${midRz}deg`);
+        cube.style.setProperty("--spin-rx", `${end.rx + spins.sx}deg`);
+        cube.style.setProperty("--spin-ry", `${end.ry + spins.sy}deg`);
+        cube.style.setProperty("--spin-rz", `${end.rz + spins.sz}deg`);
+        cube.style.setProperty("--end-rx", `${end.rx}deg`);
+        cube.style.setProperty("--end-ry", `${end.ry}deg`);
+        cube.style.setProperty("--end-rz", `${end.rz}deg`);
+      }
+
+      scene.appendChild(cube);
+      btn.appendChild(scene);
       btn.addEventListener("click", () => onToggleHold(i));
       row.appendChild(btn);
     }
@@ -905,7 +1036,18 @@
     phase = "rolling";
     // Finale waarden meteen zetten zodat duo-snapshots beide schermen gelijk houden
     dice = nextDice.slice();
-    renderDice();
+    const reduced = prefersReducedMotion();
+    // Wacht op langste steen (duur + delay); seed = rollToken → host/guest sync
+    const rand = mulberry32((token * 2654435761) >>> 0);
+    let longest = reduced ? ROLL_ANIM_MS_REDUCED : ROLL_ANIM_MS;
+    for (let i = 0; i < 5; i++) {
+      if (held[i]) continue;
+      const dieRand = mulberry32(((token + 1) * 10007 + i * 9176) >>> 0);
+      rand();
+      const { durationMs, delayMs } = rollTimingForDie(dieRand, reduced);
+      longest = Math.max(longest, durationMs + delayMs);
+    }
+    renderDice({ animate: true, seed: token });
     if (rollTimer) window.clearTimeout(rollTimer);
     rollTimer = window.setTimeout(() => {
       if (token !== rollToken) return;
@@ -913,7 +1055,7 @@
       phase = "scoring";
       renderAll();
       if (mode === "duo" && isHost) broadcastSnapshot("roll-done");
-    }, ROLL_ANIM_MS);
+    }, longest + 40);
   }
 
   function localDoRoll() {
@@ -1467,6 +1609,7 @@
         rollsLeft,
         hasRolled,
         phase,
+        rolling,
         activePlayer,
         sheets: sheets.map(cloneSheet),
         totals: sheets.map((sh) => S().grandTotal(sh)),

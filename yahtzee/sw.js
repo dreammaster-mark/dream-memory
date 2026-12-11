@@ -1,5 +1,5 @@
 /* DRE@M Yahtzee service worker — app shell + assets offline */
-const CACHE_VERSION = "yahtzee-v1-2026.0001";
+const CACHE_VERSION = "yahtzee-v1-2026.0002";
 const SHELL = [
   "./",
   "./index.html",
