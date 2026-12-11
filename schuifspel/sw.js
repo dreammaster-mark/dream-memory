@@ -1,5 +1,5 @@
 /* DRE@M Schuifspel service worker — app shell + assets offline */
-const CACHE_VERSION = "schuifspel-v1-2026.0004";
+const CACHE_VERSION = "schuifspel-v1-2026.0005";
 const SHELL = [
   "./",
   "./index.html",

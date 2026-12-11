@@ -1,5 +1,5 @@
 /* DRE@M Memory service worker — app shell + assets offline */
-const CACHE_VERSION = "dream-memory-v24-2026.0021";
+const CACHE_VERSION = "dream-memory-v25-2026.0022";
 const SHELL = [
   "./",
   "./index.html",
