@@ -919,10 +919,10 @@ body {
 }
 
 .btn-compact {
-  min-height: 44px;
+  min-height: 34px;
   min-width: 0;
-  padding: 0.55rem 1rem;
-  font-size: 0.92rem;
+  padding: 0.28rem 0.7rem;
+  font-size: 0.8rem;
 }
 
 /* ——— Tiles ——— */
@@ -1163,6 +1163,30 @@ body {
 .screen-mahjong .hud {
   width: min(100%, 720px);
   flex: 0 0 auto;
+  margin-bottom: 0.15rem;
+}
+
+.screen-mahjong .hud-brand {
+  font-size: 0.82rem;
+}
+
+.screen-mahjong .hud-brand img {
+  width: 28px;
+  height: 28px;
+}
+
+.screen-mahjong .stat-label {
+  font-size: 0.58rem;
+}
+
+.screen-mahjong .stat-value {
+  font-size: 0.95rem;
+}
+
+.screen-mahjong .play-hint {
+  min-height: 1rem;
+  font-size: 0.75rem;
+  margin: 0.1rem 0;
 }
 
 .mj-board-wrap {
@@ -1206,17 +1230,24 @@ body {
   flex-wrap: wrap;
   justify-content: center;
   align-items: center;
-  gap: 0.35rem;
+  gap: 0.25rem;
   width: min(100%, 720px);
   flex: 0 0 auto;
+  margin: 0.1rem 0;
+}
+
+.mj-zoom-bar .btn {
+  min-height: 34px;
+  padding: 0.25rem 0.65rem;
+  font-size: 0.78rem;
 }
 
 .mj-zoom-btn {
-  min-width: 44px;
-  font-size: 1.25rem;
+  min-width: 34px;
+  font-size: 1.05rem;
   line-height: 1;
-  padding-left: 0.75rem;
-  padding-right: 0.75rem;
+  padding-left: 0.55rem;
+  padding-right: 0.55rem;
 }
 
 .mj-tile {
@@ -1277,22 +1308,43 @@ body {
   width: 100%;
   height: 100%;
   border-radius: 5px;
-  border: 1px solid rgba(120, 100, 60, 0.35);
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.35), transparent 40%);
+  border: 1.5px solid rgba(90, 70, 40, 0.45);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.42), transparent 45%);
+  padding: 2px 2px 1px;
+  gap: 0;
+}
+
+.mj-art {
+  display: block;
+  width: 78%;
+  height: 68%;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.mj-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
 }
 
 .mj-glyph {
-  font-size: 1.35rem;
+  font-size: 1.45rem;
   line-height: 1;
+  font-weight: 800;
   font-family: "Segoe UI Symbol", "Noto Sans Symbols 2", "Apple Color Emoji", serif;
 }
 
 .mj-caption {
-  margin-top: 0.1rem;
-  font-size: 0.62rem;
-  font-weight: 700;
+  margin-top: 0;
+  font-size: 0.7rem;
+  font-weight: 800;
   font-family: var(--font-display);
-  opacity: 0.85;
+  opacity: 0.95;
+  letter-spacing: 0.02em;
+  line-height: 1;
+  flex: 0 0 auto;
 }
 
 .mj-tools {
@@ -1300,6 +1352,14 @@ body {
   justify-content: center;
   max-width: 720px;
   flex: 0 0 auto;
+  gap: 0.3rem;
+}
+
+.mj-tools .btn,
+.screen-mahjong .play-actions .btn {
+  min-height: 34px;
+  padding: 0.28rem 0.65rem;
+  font-size: 0.78rem;
 }
 
 .screen-mahjong .play-hint {
@@ -1366,18 +1426,23 @@ body {
   }
 
   .mj-zoom-bar .btn {
-    min-height: 40px;
+    min-height: 32px;
   }
 
   .screen-mahjong .play-actions .btn {
-    min-height: 40px;
-    padding: 0.4rem 0.75rem;
+    min-height: 32px;
+    padding: 0.22rem 0.55rem;
+    font-size: 0.72rem;
   }
 }
 
 @media (max-width: 420px) {
   .mj-glyph {
-    font-size: 1.15rem;
+    font-size: 1.2rem;
+  }
+
+  .mj-caption {
+    font-size: 0.65rem;
   }
 
   .hero {
