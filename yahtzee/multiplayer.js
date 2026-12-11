@@ -2,7 +2,7 @@
   "use strict";
 
   /**
-   * === YAHTZEE DUO CONNECT 2026.0002 ===
+   * === YAHTZEE DUO CONNECT 2026.0003 ===
    * Primair: WebRTC data channel via PeerJS (publieke cloud + STUN).
    * Zelfde browser/tabs: BroadcastChannel (geen netwerk).
    * ntfy: ALLEEN nood-signaling (zeer laag volume) als PeerJS niet opent —
