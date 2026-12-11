@@ -101,11 +101,15 @@ body {
 
 .screen {
   min-height: 100dvh;
+  min-height: var(--app-height, 100dvh);
   display: none;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   padding: 1.25rem 1rem calc(1.5rem + var(--safe-bottom));
+  overflow-x: hidden;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
 }
 
 .screen.active {
@@ -529,9 +533,12 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 1.25rem;
+  padding: max(1rem, env(safe-area-inset-top)) 1.25rem
+    calc(1.25rem + var(--safe-bottom));
   background: rgba(4, 17, 31, 0.82);
   backdrop-filter: blur(6px);
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
 }
 
 .auth-overlay[hidden] {
@@ -540,6 +547,8 @@ body {
 
 .auth-panel {
   width: min(100%, 400px);
+  max-height: min(90dvh, calc(var(--app-height, 100dvh) - 2rem));
+  overflow: auto;
   padding: 1.35rem 1.2rem;
   border-radius: var(--radius);
   background: var(--panel);
@@ -623,6 +632,8 @@ body {
 /* ——— Settings panel ——— */
 .panel {
   width: min(100%, 400px);
+  max-height: min(90dvh, calc(var(--app-height, 100dvh) - 2rem));
+  overflow: auto;
   padding: 1.5rem 1.25rem;
   border-radius: var(--radius);
   background: var(--panel);
@@ -747,8 +758,11 @@ body {
 /* ——— Play HUD ——— */
 .screen-play {
   justify-content: flex-start;
-  padding-top: max(0.75rem, env(safe-area-inset-top));
-  gap: 0.75rem;
+  padding-top: max(0.5rem, env(safe-area-inset-top));
+  gap: 0.4rem;
+  height: var(--app-height, 100dvh);
+  max-height: var(--app-height, 100dvh);
+  overflow: hidden;
 }
 
 .hud {
@@ -1139,30 +1153,70 @@ body {
 /* ——— Mahjong board ——— */
 .screen-mahjong {
   justify-content: flex-start;
-  padding-top: 0.5rem;
+  width: 100%;
+  padding-left: max(0.5rem, env(safe-area-inset-left));
+  padding-right: max(0.5rem, env(safe-area-inset-right));
+  padding-bottom: calc(0.65rem + var(--safe-bottom));
+  box-sizing: border-box;
 }
 
 .screen-mahjong .hud {
   width: min(100%, 720px);
+  flex: 0 0 auto;
 }
 
 .mj-board-wrap {
-  width: min(100%, 720px);
+  width: 100%;
+  max-width: 720px;
   flex: 1 1 auto;
-  min-height: 42vh;
-  max-height: min(62vh, 560px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  overflow: hidden;
-  margin: 0.35rem 0;
-  touch-action: manipulation;
+  min-height: 0;
+  position: relative;
+  margin: 0.15rem 0;
+  border-radius: 10px;
+  background: rgba(4, 17, 31, 0.28);
+  border: 1px solid rgba(126, 196, 239, 0.12);
+}
+
+.mj-board-scroller {
+  width: 100%;
+  height: 100%;
+  overflow: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-x pan-y;
+  scrollbar-gutter: stable;
+}
+
+.mj-board-scaler {
+  position: relative;
+  margin: 0 auto;
+  /* width/height gezet via JS = logical board × scale + padding */
 }
 
 .mj-board {
-  position: relative;
-  transform-origin: center center;
-  transition: transform 0.15s ease;
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
+  will-change: transform;
+}
+
+.mj-zoom-bar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 0.35rem;
+  width: min(100%, 720px);
+  flex: 0 0 auto;
+}
+
+.mj-zoom-btn {
+  min-width: 44px;
+  font-size: 1.25rem;
+  line-height: 1;
+  padding-left: 0.75rem;
+  padding-right: 0.75rem;
 }
 
 .mj-tile {
@@ -1245,6 +1299,12 @@ body {
   flex-wrap: wrap;
   justify-content: center;
   max-width: 720px;
+  flex: 0 0 auto;
+}
+
+.screen-mahjong .play-hint {
+  flex: 0 0 auto;
+  width: min(100%, 720px);
 }
 
 .top10-score {
@@ -1297,18 +1357,50 @@ body {
 }
 
 @media (orientation: landscape) and (max-height: 500px) {
-  .mj-board-wrap {
-    min-height: 55vh;
-    max-height: 70vh;
-  }
-
   .screen-mahjong .hud-stats {
     gap: 0.35rem;
+  }
+
+  .screen-mahjong .hud-brand span:not(.player-badge-inline) {
+    display: none;
+  }
+
+  .mj-zoom-bar .btn {
+    min-height: 40px;
+  }
+
+  .screen-mahjong .play-actions .btn {
+    min-height: 40px;
+    padding: 0.4rem 0.75rem;
   }
 }
 
 @media (max-width: 420px) {
   .mj-glyph {
     font-size: 1.15rem;
+  }
+
+  .hero {
+    width: min(100%, 420px);
+  }
+
+  .screen-start {
+    justify-content: flex-start;
+    padding-top: max(0.75rem, env(safe-area-inset-top));
+  }
+}
+
+@media (max-height: 640px) {
+  .hero-logo {
+    width: clamp(72px, 18vw, 120px);
+    margin-bottom: 0.5rem;
+  }
+
+  .hero-lead {
+    margin-bottom: 0.75rem;
+  }
+
+  .brand {
+    font-size: clamp(1.45rem, 6vw, 2rem);
   }
 }

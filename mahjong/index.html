@@ -179,7 +179,7 @@
       </div>
       <div class="field">
         <span>App-versie</span>
-        <p id="app-version-label" class="version-label">Versie 2026.0001</p>
+        <p id="app-version-label" class="version-label">Versie 2026.0002</p>
         <button type="button" id="btn-check-update" class="btn btn-ghost btn-compact">
           Controleren op update
         </button>
@@ -234,7 +234,16 @@
       </div>
     </header>
     <div id="board-wrap" class="mj-board-wrap">
-      <div id="board" class="mj-board" role="application" aria-label="Mahjongbord"></div>
+      <div id="board-scroller" class="mj-board-scroller">
+        <div id="board-scaler" class="mj-board-scaler">
+          <div id="board" class="mj-board" role="application" aria-label="Mahjongbord"></div>
+        </div>
+      </div>
+    </div>
+    <div class="mj-zoom-bar" role="group" aria-label="Bordzoom">
+      <button type="button" id="btn-zoom-out" class="btn btn-ghost btn-compact mj-zoom-btn" aria-label="Uitzoomen">−</button>
+      <button type="button" id="btn-zoom-fit" class="btn btn-ghost btn-compact">Passend maken</button>
+      <button type="button" id="btn-zoom-in" class="btn btn-ghost btn-compact mj-zoom-btn" aria-label="Inzoomen">+</button>
     </div>
     <p id="play-hint" class="play-hint" aria-live="polite">Tik twee gelijke vrije tegels.</p>
     <div class="play-actions mj-tools">
