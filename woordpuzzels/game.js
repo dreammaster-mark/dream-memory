@@ -144,6 +144,10 @@
   let submitInFlight = false;
   /** Na auto-check één Enter negeren (mobiel stuurt vaak Enter na de laatste letter). */
   let skipNextEnter = false;
+  /** Timer: geweigerde rij (namen/afkortingen) automatisch wissen. */
+  /** @type {ReturnType<typeof setTimeout> | null} */
+  let bannedClearTimer = null;
+  const BANNED_CLEAR_MS = 5000;
 
   /** @type {InstanceType<typeof window.WoordDuo.DuoSession> | null} */
   let duo = null;
@@ -415,8 +419,35 @@
     }
   }
 
+  function clearBannedClearTimer() {
+    if (bannedClearTimer != null) {
+      clearTimeout(bannedClearTimer);
+      bannedClearTimer = null;
+    }
+  }
+
+  /**
+   * Na geweigerde gok: rij na 5s legen zodat de speler verder kan
+   * (geen beurtverlies — zelfde als handmatig wissen).
+   */
+  function scheduleBannedRowClear() {
+    clearBannedClearTimer();
+    const clearAtRow = row;
+    const clearRound = round;
+    bannedClearTimer = setTimeout(() => {
+      bannedClearTimer = null;
+      if (finished || locked) return;
+      if (row !== clearAtRow || round !== clearRound) return;
+      // Duo: alleen eigen beurt wissen; geen sync (geen guess verstuurd).
+      if (mode === "duo" && !isMyTurn()) return;
+      clearCurrentGuessDraft();
+      setStatus("");
+    }, BANNED_CLEAR_MS);
+  }
+
   /** Clear unfinished letters on the current row (keep green known letters). */
   function clearCurrentGuessDraft() {
+    clearBannedClearTimer();
     const len = activeWordLen();
     for (let i = 0; i < len; i++) {
       if (knownLetters[i]) continue;
@@ -2301,6 +2332,7 @@
    * @param {{ endsAt?: number }} [clockOpts] shared absolute deadline from peer/start packet
    */
   function startRound(optSecret, clockOpts) {
+    clearBannedClearTimer();
     playWordLen = resolveStartLen(optSecret);
     secret = optSecret || pickSecret(playWordLen);
     if (secret && secret.length) playWordLen = secret.length;
@@ -2500,11 +2532,17 @@
     }
   }
 
+  /**
+   * Namen/afkortingen/Romeinse cijfers blokkeren — maar nooit als het woord
+   * in de woordenlijst staat (ingebouwd + custom + door spelers toegevoegd).
+   */
   function guessIsBanned(word) {
+    const w = normalizeWord(word, String(word || "").length);
+    if (!w) return false;
+    if (allKnownWordsForLen(w.length).has(w)) return false;
     if (typeof window.isBannedGuess === "function") {
-      return window.isBannedGuess(word);
+      return window.isBannedGuess(w);
     }
-    const w = normalizeWord(word, word.length);
     if (w.length >= 1 && /^[IVXLCDM]+$/.test(w)) return true;
     if (window.NL_BANNED instanceof Set && window.NL_BANNED.has(w)) return true;
     return false;
@@ -2534,15 +2572,18 @@
 
     submitInFlight = true;
     try {
-      // Names, abbreviations and Roman numerals: reject without consuming an attempt / turn
+      // Namen/afkortingen/Romeinse: weigeren zonder beurt/poging te verbruiken.
+      // Lijstwoorden zijn al goedgekeurd in guessIsBanned().
       if (guessIsBanned(guess)) {
         const msg =
           (typeof window.bannedGuessMessage === "function" &&
             window.bannedGuessMessage()) ||
           "Namen, afkortingen en Romeinse cijfers zijn niet toegestaan";
         setStatus(msg);
+        scheduleBannedRowClear();
         return;
       }
+      clearBannedClearTimer();
 
       const states = scoreGuess(guess, secret);
       for (let c = 0; c < len; c++) {
@@ -2643,6 +2684,7 @@
     }
     if (key === "⌫" || key === "BACKSPACE") {
       skipNextEnter = false;
+      clearBannedClearTimer();
       // Remove last typed letter in a non-known position (search left from col-1)
       let i = Math.min(col, len) - 1;
       if (i < 0) i = len - 1;
@@ -2659,6 +2701,7 @@
     }
     if (/^[A-Z]$/.test(key)) {
       skipNextEnter = false;
+      clearBannedClearTimer();
       // Write into first empty non-known cell at/after col (wrap search)
       let start = col;
       if (start < 0 || start >= len) start = 0;
@@ -3531,6 +3574,12 @@
     sharedWordList,
     allKnownWordsForLen,
     normalizeWord,
+    guessIsBanned,
+    clearBannedClearTimer,
+    scheduleBannedRowClear,
+    clearCurrentGuessDraft,
+    BANNED_CLEAR_MS,
+    getBannedClearTimerActive: () => bannedClearTimer != null,
     submitGuess,
     handleKey,
     rowIsComplete,
@@ -3544,6 +3593,8 @@
       mode,
       skipNextEnter,
       submitInFlight,
+      bannedClearTimerActive: bannedClearTimer != null,
+      playStatus: els.playStatus ? els.playStatus.textContent || "" : "",
     }),
     openTop10,
     submitAuth,

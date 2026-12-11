@@ -11,7 +11,7 @@ window.NL_WORDS = {
   [
     "IK", "JE", "DE", "IS", "EN", "WE", "IN", "ZE", "TE", "OP",
     "ER", "ME", "OM", "ZO", "JA", "NU", "GA", "OF", "AL", "UW",
-    "AF", "OH", "NA", "IE", "PA", "UH", "EH", "LA", "TO", "HO",
+    "AF", "OH", "NA", "IE", "PA", "UH", "EH", "EL", "LA", "TO", "HO",
     "EX", "AT", "AS", "ON", "EI", "NO", "GO", "YO", "UP", "SE",
     "AU", "AM", "RE", "US", "DO", "WO", "ET", "RA", "BA", "AA",
     "PI", "CO", "UI", "NE", "VA", "OS", "VU", "OI", "AD", "MU",
@@ -1896,7 +1896,7 @@ window.NL_GUESSES = {
   [
     "AA", "AB", "AD", "AF", "AL", "AM", "AS", "AT", "AU", "BA",
     "BI", "CA", "CO", "DE", "DO", "EA", "EB", "EG", "EH", "EI",
-    "EN", "ER", "ET", "EV", "EX", "FA", "GA", "GO", "HO", "IA",
+    "EL", "EN", "ER", "ET", "EV", "EX", "FA", "GA", "GO", "HO", "IA",
     "IE", "IJ", "IK", "IN", "IO", "IR", "IS", "JA", "JE", "JU",
     "KI", "KU", "LA", "ME", "MU", "NA", "NE", "NO", "NU", "OA",
     "OF", "OH", "OI", "OM", "ON", "OP", "OS", "OV", "PA", "PI",
